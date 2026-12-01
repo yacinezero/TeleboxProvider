@@ -118,13 +118,13 @@ class TeleboxProvider : MainAPI() {
     }
 
     private suspend fun collectHomeNodes(pid: String, category: String, depth: Int = 0): List<JsonNode> = coroutineScope {
-        if (depth > 4) return@coroutineScope emptyList()
+        if (depth > 3) return@coroutineScope emptyList()
         val nodes = accountList(pid)
         val direct = nodes.filter { !isDirectory(it) && categoryMatches(it, category) }
         val workFolders = nodes.filter {
             isDirectory(it) && categoryMatches(it, category) && !isGenericContainer(it)
         }
-        val containers = nodes.filter { isDirectory(it) && isGenericContainer(it) }
+        val containers = nodes.filter { isDirectory(it) && isGenericContainer(it) }.take(8)
         val nested = containers.map { container ->
             async {
                 folderSemaphore.withPermit {
@@ -134,19 +134,31 @@ class TeleboxProvider : MainAPI() {
         }.awaitAll().flatten()
         (workFolders + direct + nested)
             .distinctBy { "${it.path("id").asText()}:${itemId(it)}" }
-            .take(100)
+            .take(48)
     }
 
     private suspend fun homeCards(nodes: List<JsonNode>, publicToken: String?, category: String): List<SearchResponse> = coroutineScope {
         val selected = nodes.filter { categoryMatches(it, category) }
-        val ordered = if (randomRowsEnabled()) selected.shuffled() else selected
+        val ordered = if (randomRowsEnabled()) {
+            selected.shuffled()
+        } else {
+            selected.sortedByDescending { nodeDate(it) }
+        }.take(24)
         ordered.map { node ->
             async {
-                val poster = posterFor(node, isSeries = isDirectory(node))
+                // الصفحة الرئيسية تعرض بوسترات للمجلدات فقط؛ الفيديوهات لا تنتظر شبكة metadata.
+                val poster = if (isDirectory(node)) posterFor(node, isSeries = true) else null
                 val url = publicToken?.let { nodeUrl(it, node) } ?: accountNodeUrl(node)
                 newMovieSearchResponse(displayName(node), url, TvType.Movie) { posterUrl = poster }
             }
         }.awaitAll()
+    }
+
+    private fun nodeDate(node: JsonNode): Long {
+        val names = listOf("utime", "updateTime", "updatedAt", "ctime", "createTime", "createdAt", "mtime")
+        return names.asSequence().mapNotNull { key ->
+            node.path(key).asText("").toLongOrNull() ?: node.path(key).asLong(0).takeIf { it > 0 }
+        }.firstOrNull() ?: 0L
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())

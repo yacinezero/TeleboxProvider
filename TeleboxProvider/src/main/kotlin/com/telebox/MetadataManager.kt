@@ -17,6 +17,7 @@ object MetadataManager {
     private val client = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(4, TimeUnit.SECONDS)
         .build()
     private val semaphore = Semaphore(4)
     private data class Cached(val expiresAt: Long, val value: String?)
