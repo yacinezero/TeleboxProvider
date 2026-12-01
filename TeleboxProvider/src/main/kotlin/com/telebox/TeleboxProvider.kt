@@ -407,9 +407,6 @@ class TeleboxProvider : MainAPI() {
                 }
             } else if (value.isArray) {
                 value.forEach { scan(it, depth + 1)?.let { url -> return url } }
-            } else {
-                val url = value.asText("")
-                if (url.startsWith("http://") || url.startsWith("https://")) return url
             }
             return null
         }
