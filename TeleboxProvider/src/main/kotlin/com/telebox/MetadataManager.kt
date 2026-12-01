@@ -15,9 +15,9 @@ object MetadataManager {
     private const val PLACEHOLDER = "https://www.linkbox.to/favicon.ico"
     private val mapper = jacksonObjectMapper()
     private val client = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .callTimeout(4, TimeUnit.SECONDS)
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .callTimeout(2, TimeUnit.SECONDS)
         .build()
     private val semaphore = Semaphore(4)
     private data class Cached(val expiresAt: Long, val value: String?)

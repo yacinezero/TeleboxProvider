@@ -124,13 +124,13 @@ class TeleboxProvider : MainAPI() {
         depth: Int = 0,
         insideCategoryContainer: Boolean = false
     ): List<JsonNode> = coroutineScope {
-        if (depth > 3) return@coroutineScope emptyList()
+        if (depth > 1) return@coroutineScope emptyList()
         val nodes = accountList(pid)
         val direct = nodes.filter { !isDirectory(it) && (insideCategoryContainer || categoryMatches(it, category)) }
         val workFolders = nodes.filter {
             isDirectory(it) && !isGenericContainer(it) && (insideCategoryContainer || categoryMatches(it, category))
         }
-        val containers = nodes.filter { isDirectory(it) && isGenericContainer(it) }.take(8)
+        val containers = nodes.filter { isDirectory(it) && isGenericContainer(it) }.take(4)
         val nested = containers.map { container ->
             async {
                 folderSemaphore.withPermit {
@@ -143,7 +143,7 @@ class TeleboxProvider : MainAPI() {
         }.awaitAll().flatten()
         (workFolders + direct + nested)
             .distinctBy { "${it.path("id").asText()}:${itemId(it)}" }
-            .take(48)
+            .take(24)
     }
 
     private suspend fun homeCards(nodes: List<JsonNode>, publicToken: String?, category: String): List<SearchResponse> = coroutineScope {
@@ -152,11 +152,13 @@ class TeleboxProvider : MainAPI() {
             selected.shuffled()
         } else {
             selected.sortedByDescending { nodeDate(it) }
-        }.take(24)
+        }.take(12)
         ordered.map { node ->
             async {
                 // لا تعرض الصفحة الرئيسية الحاويات أو البطاقات التي لا تملك صورة حقيقية.
-                val poster = if (isDirectory(node)) posterFor(node, isSeries = true) else cloudThumbnail(node)
+                val poster = if (isDirectory(node)) {
+                    cloudThumbnail(node) ?: posterFor(node, isSeries = true)
+                } else cloudThumbnail(node)
                 if (poster.isNullOrBlank() || poster.contains("favicon.ico", true)) return@async null
                 val url = publicToken?.let { nodeUrl(it, node) } ?: accountNodeUrl(node)
                 newMovieSearchResponse(displayName(node), url, TvType.Movie) { posterUrl = poster }
