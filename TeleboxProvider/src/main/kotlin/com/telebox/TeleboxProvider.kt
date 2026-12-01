@@ -27,7 +27,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
@@ -57,9 +59,12 @@ class TeleboxProvider : MainAPI() {
     private val mapper = jacksonObjectMapper()
     private val http = OkHttpClient()
     private val folderSemaphore = Semaphore(6)
+    private val homeDiscoveryMutex = Mutex()
 
     private data class CachedList(val expiresAt: Long, val items: List<JsonNode>)
     private val accountListCache = ConcurrentHashMap<String, CachedList>()
+    private val homeDiscoveryCache = ConcurrentHashMap<String, CachedList>()
+    private val publicHomeCache = ConcurrentHashMap<String, CachedList>()
 
     private val savedShareUrl: String
         get() = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)
@@ -144,6 +149,19 @@ class TeleboxProvider : MainAPI() {
         (workFolders + direct + nested)
             .distinctBy { "${it.path("id").asText()}:${itemId(it)}" }
             .take(24)
+    }
+
+    private suspend fun homeNodesForRoot(pid: String): List<JsonNode> {
+        val key = "home:$savedEmail:$pid"
+        val now = System.currentTimeMillis()
+        homeDiscoveryCache[key]?.takeIf { it.expiresAt > now }?.let { return it.items }
+        return homeDiscoveryMutex.withLock {
+            val refreshedNow = System.currentTimeMillis()
+            homeDiscoveryCache[key]?.takeIf { it.expiresAt > refreshedNow }?.items
+                ?: collectHomeNodes(pid, "all").also {
+                    homeDiscoveryCache[key] = CachedList(refreshedNow + 60_000L, it)
+                }
+        }
     }
 
     private suspend fun homeCards(nodes: List<JsonNode>, publicToken: String?, category: String): List<SearchResponse> = coroutineScope {
@@ -284,6 +302,19 @@ class TeleboxProvider : MainAPI() {
     private suspend fun publicShareList(link: String): List<JsonNode> {
         val (shareToken, pid) = shareParts(link)
         return listByTokenPid(shareToken, pid)
+    }
+
+    private suspend fun publicHomeList(link: String): List<JsonNode> {
+        val key = "public-home:$link"
+        val now = System.currentTimeMillis()
+        publicHomeCache[key]?.takeIf { it.expiresAt > now }?.let { return it.items }
+        return homeDiscoveryMutex.withLock {
+            val refreshedNow = System.currentTimeMillis()
+            publicHomeCache[key]?.takeIf { it.expiresAt > refreshedNow }?.items
+                ?: publicShareList(link).also {
+                    publicHomeCache[key] = CachedList(refreshedNow + 60_000L, it)
+                }
+        }
     }
 
     private suspend fun listByTokenPid(shareToken: String, pid: String): List<JsonNode> {
@@ -456,11 +487,11 @@ class TeleboxProvider : MainAPI() {
         if (link.isBlank() && !hasPrivateLogin) return newHomePageResponse(emptyList(), false)
         val items = if (link.isNotBlank()) {
             val (token, _) = shareParts(link)
-            homeCards(publicShareList(link), token, category)
+            homeCards(publicHomeList(link), token, category)
         } else {
             val pid = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)
                 ?.getString(TeleboxPlugin.KEY_FOLDER_ID, "0").orEmpty()
-            homeCards(collectHomeNodes(pid, category), null, category)
+            homeCards(homeNodesForRoot(pid), null, category)
         }
         return newHomePageResponse(listOf(HomePageList(request.name, items)), false)
     }
