@@ -393,6 +393,54 @@ class TeleboxProvider : MainAPI() {
         return null
     }
 
+    private fun cloudThumbnail(node: JsonNode): String? {
+        val keys = setOf("thumb", "thumbnail", "cover", "preview", "vgroup")
+        fun scan(value: JsonNode, depth: Int): String? {
+            if (depth > 3) return null
+            if (value.isObject) {
+                value.fields().forEach { (key, child) ->
+                    if (key.lowercase() in keys) {
+                        val url = child.asText("")
+                        if (url.startsWith("http://") || url.startsWith("https://")) return url
+                    }
+                    scan(child, depth + 1)?.let { return it }
+                }
+            } else if (value.isArray) {
+                value.forEach { scan(it, depth + 1)?.let { url -> return url } }
+            } else {
+                val url = value.asText("")
+                if (url.startsWith("http://") || url.startsWith("https://")) return url
+            }
+            return null
+        }
+        val direct = scan(node, 0)
+        if (direct != null) return direct
+        val ext = node.path("ext_json").asText("").takeIf { it.trim().startsWith("{") || it.trim().startsWith("[") }
+            ?: node.path("extJson").asText("")
+        return ext.takeIf { it.isNotBlank() }?.let { raw -> runCatching { scan(mapper.readTree(raw), 0) }.getOrNull() }
+    }
+
+    private fun cloudDurationSeconds(node: JsonNode): Int? {
+        val keys = setOf("duration", "durationSec", "durationSeconds", "length")
+        fun scan(value: JsonNode, depth: Int): Int? {
+            if (depth > 3) return null
+            if (value.isObject) {
+                value.fields().forEach { (key, child) ->
+                    if (key.lowercase() in keys) {
+                        val seconds = child.asInt(0).takeIf { it > 0 }
+                            ?: child.asText("").filter { it.isDigit() }.toIntOrNull()?.takeIf { it > 0 }
+                        if (seconds != null) return seconds
+                    }
+                    scan(child, depth + 1)?.let { return it }
+                }
+            } else if (value.isArray) {
+                value.forEach { scan(it, depth + 1)?.let { seconds -> return seconds } }
+            }
+            return null
+        }
+        return scan(node, 0)
+    }
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val category = request.data.substringAfter("telebox:category:", "all")
         val link = savedShareUrl
@@ -434,17 +482,25 @@ class TeleboxProvider : MainAPI() {
             collectAccountVideos(accountPid, "", 0, 1, videos)
             val episodeNumbers = mutableMapOf<Int, Int>()
             val episodes = mutableListOf<com.lagradost.cloudstream3.Episode>()
-            for ((node, path, season) in videos) {
+            val orderedVideos = videos.sortedWith(compareBy<Triple<JsonNode, String, Int>>(
+                { it.third },
+                { TitleParser.clean(it.second.substringAfterLast("/")).episode ?: Int.MAX_VALUE },
+                { naturalSortKey(it.second) }
+            ))
+            for ((node, path, season) in orderedVideos) {
                 val parsed = TitleParser.clean(path.substringAfterLast("/"))
                 val parentFolder = path.substringBeforeLast("/", path).substringAfterLast("/")
                 val poster = if (postersEnabled && parentFolder.isNotBlank()) {
                     MetadataManager.poster(parentFolder, null, true, tmdbKey)
                 } else null
+                val thumbnail = cloudThumbnail(node)
+                val duration = cloudDurationSeconds(node)
                 val episodeNumber = (episodeNumbers[season] ?: 0) + 1
                 episodeNumbers[season] = episodeNumber
                 episodes += newEpisode(accountNodeUrl(node), {
                     name = path
-                    posterUrl = poster
+                    posterUrl = thumbnail ?: poster
+                    runTime = duration
                     this.season = parsed.season ?: season
                     this.episode = parsed.episode ?: episodeNumber
                 }, false)
@@ -459,14 +515,22 @@ class TeleboxProvider : MainAPI() {
         val videos = mutableListOf<Pair<JsonNode, String>>()
         collectVideos(token, pid, "", 0, videos)
         val episodes = mutableListOf<com.lagradost.cloudstream3.Episode>()
-        for ((node, path) in videos) {
+        val orderedVideos = videos.sortedWith(compareBy<Pair<JsonNode, String>>(
+            { TitleParser.clean(it.second.substringAfterLast("/")).season ?: 1 },
+            { TitleParser.clean(it.second.substringAfterLast("/")).episode ?: Int.MAX_VALUE },
+            { naturalSortKey(it.second) }
+        ))
+        for ((node, path) in orderedVideos) {
             val parentFolder = path.substringBeforeLast("/", path).substringAfterLast("/")
             val poster = if (postersEnabled && parentFolder.isNotBlank()) {
                 MetadataManager.poster(parentFolder, null, true, tmdbKey)
             } else null
+            val thumbnail = cloudThumbnail(node)
+            val duration = cloudDurationSeconds(node)
             episodes += newEpisode(nodeUrl(token, node), {
                 name = path
-                posterUrl = poster
+                posterUrl = thumbnail ?: poster
+                runTime = duration
             }, false)
         }
         return newTvSeriesLoadResponse(
@@ -521,6 +585,9 @@ class TeleboxProvider : MainAPI() {
                 listOf(".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".ts", ".m3u8").any(name::endsWith)
             )
     }
+
+    private fun naturalSortKey(value: String): String = value.lowercase()
+        .replace(Regex("\\d+")) { it.value.padStart(8, '0') }
 
     override suspend fun loadLinks(
         data: String,
