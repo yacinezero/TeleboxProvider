@@ -114,21 +114,30 @@ class TeleboxProvider : MainAPI() {
             "series", "tv series", "tv", "shows", "foreign", "international", "content",
             "أنمي", "انمي", "رسوم", "كرتون", "أفلام", "افلام", "فيلم", "مسلسلات", "مسلسل",
             "أجنبي", "اجنبي", "محتوى", "مجلد", "folder"
-        ) || title.matches(Regex("^(season|الموسم)\\s*\\d+$"))
+        ) || title.matches(Regex("^(season|الموسم)\\s*\\d+$")) ||
+            title.matches(Regex("^(?:ب?[- ]*)?(?:افلام|أفلام|فيلم|مسلسلات|مسلسل|انمي|أنمي|anime|series|movies|films)(?:[- ].*)?$"))
     }
 
-    private suspend fun collectHomeNodes(pid: String, category: String, depth: Int = 0): List<JsonNode> = coroutineScope {
+    private suspend fun collectHomeNodes(
+        pid: String,
+        category: String,
+        depth: Int = 0,
+        insideCategoryContainer: Boolean = false
+    ): List<JsonNode> = coroutineScope {
         if (depth > 3) return@coroutineScope emptyList()
         val nodes = accountList(pid)
-        val direct = nodes.filter { !isDirectory(it) && categoryMatches(it, category) }
+        val direct = nodes.filter { !isDirectory(it) && (insideCategoryContainer || categoryMatches(it, category)) }
         val workFolders = nodes.filter {
-            isDirectory(it) && categoryMatches(it, category) && !isGenericContainer(it)
+            isDirectory(it) && !isGenericContainer(it) && (insideCategoryContainer || categoryMatches(it, category))
         }
         val containers = nodes.filter { isDirectory(it) && isGenericContainer(it) }.take(8)
         val nested = containers.map { container ->
             async {
                 folderSemaphore.withPermit {
-                    collectHomeNodes(container.path("id").asText(), category, depth + 1)
+                    val matchesCategory = category == "all" || categoryMatches(container, category)
+                    if (matchesCategory) collectHomeNodes(
+                        container.path("id").asText(), category, depth + 1, true
+                    ) else emptyList()
                 }
             }
         }.awaitAll().flatten()
@@ -146,12 +155,13 @@ class TeleboxProvider : MainAPI() {
         }.take(24)
         ordered.map { node ->
             async {
-                // الصفحة الرئيسية تعرض بوسترات للمجلدات فقط؛ الفيديوهات لا تنتظر شبكة metadata.
-                val poster = if (isDirectory(node)) posterFor(node, isSeries = true) else null
+                // لا تعرض الصفحة الرئيسية الحاويات أو البطاقات التي لا تملك صورة حقيقية.
+                val poster = if (isDirectory(node)) posterFor(node, isSeries = true) else cloudThumbnail(node)
+                if (poster.isNullOrBlank() || poster.contains("favicon.ico", true)) return@async null
                 val url = publicToken?.let { nodeUrl(it, node) } ?: accountNodeUrl(node)
                 newMovieSearchResponse(displayName(node), url, TvType.Movie) { posterUrl = poster }
             }
-        }.awaitAll()
+        }.awaitAll().filterNotNull()
     }
 
     private fun nodeDate(node: JsonNode): Long {
