@@ -1,13 +1,13 @@
 [
   {
-    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.4-category/TeleboxProvider-category.cs3",
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.4-category-v35/TeleboxProvider-category-v35.cs3",
     "status": 1,
-    "version": 34,
+    "version": 35,
     "name": "Telebox / Linkbox (v7.4 test)",
     "internalName": "TeleboxProvider",
     "authors": ["yacinezero"],
     "description": "Experimental folder-first titles and optional posters. v7.3 remains the stable fallback.",
-    "fileSize": 58523,
+    "fileSize": 59755,
     "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
     "language": "all",
     "tvTypes": ["Movie", "TvSeries", "Others"],

@@ -143,7 +143,7 @@ class TeleboxProvider : MainAPI() {
         insideCategoryContainer: Boolean = false,
         inheritedCategory: String? = null
     ): List<JsonNode> = coroutineScope {
-        if (depth > 1) return@coroutineScope emptyList()
+        if (depth > 2) return@coroutineScope emptyList()
         val nodes = accountList(pid)
         val direct = nodes.filter { !isDirectory(it) && (insideCategoryContainer || categoryMatches(it, category)) }
         val workFolders = nodes.filter {
@@ -177,6 +177,19 @@ class TeleboxProvider : MainAPI() {
             val refreshedNow = System.currentTimeMillis()
             homeDiscoveryCache[key]?.takeIf { it.expiresAt > refreshedNow }?.items
                 ?: collectHomeNodes(pid, "all").also {
+                    homeDiscoveryCache[key] = CachedList(refreshedNow + 60_000L, it)
+                }
+        }
+    }
+
+    private suspend fun homeNodesForCategory(pid: String, category: String): List<JsonNode> {
+        val key = "home:$savedEmail:$pid:$category"
+        val now = System.currentTimeMillis()
+        homeDiscoveryCache[key]?.takeIf { it.expiresAt > now }?.let { return it.items }
+        return homeDiscoveryMutex.withLock {
+            val refreshedNow = System.currentTimeMillis()
+            homeDiscoveryCache[key]?.takeIf { it.expiresAt > refreshedNow }?.items
+                ?: collectHomeNodes(pid, category).also {
                     homeDiscoveryCache[key] = CachedList(refreshedNow + 60_000L, it)
                 }
         }
@@ -511,7 +524,9 @@ class TeleboxProvider : MainAPI() {
         } else {
             val pid = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)
                 ?.getString(TeleboxPlugin.KEY_FOLDER_ID, "0").orEmpty()
-            homeCards(homeNodesForRoot(pid), null, category)
+            val nodes = if (category == "all") homeNodesForRoot(pid)
+            else homeNodesForCategory(pid, category)
+            homeCards(nodes, null, category)
         }
         return newHomePageResponse(listOf(HomePageList(request.name, items)), false)
     }
