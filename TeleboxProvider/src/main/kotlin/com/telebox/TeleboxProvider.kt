@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
@@ -154,6 +155,16 @@ class TeleboxProvider : MainAPI() {
             .any { runCatching { isWorkFolder(it, depth + 1) }.getOrDefault(false) }
     }
 
+    private suspend fun discoverWorkFolders(nodes: List<JsonNode>): List<JsonNode> = coroutineScope {
+        nodes.map { node ->
+            async {
+                folderSemaphore.withPermit {
+                    if (withTimeoutOrNull(1200L) { isWorkFolder(node) } == true) node else null
+                }
+            }
+        }.awaitAll().filterNotNull()
+    }
+
     private suspend fun collectHomeNodes(
         pid: String,
         category: String,
@@ -164,9 +175,9 @@ class TeleboxProvider : MainAPI() {
         if (depth > 3) return@coroutineScope emptyList()
         val nodes = accountList(pid)
         val direct = if (category == "all" && !insideCategoryContainer) nodes.filter(::isVideoFile) else emptyList()
-        val workFolders = nodes.filter { isDirectory(it) && !isGenericContainer(it) && !isStructuralFolder(it) }
+        val workCandidates = nodes.filter { isDirectory(it) && !isGenericContainer(it) && !isStructuralFolder(it) }
             .filter { insideCategoryContainer && (inheritedCategory == category || category == "all") }
-            .mapNotNull { node -> if (isWorkFolder(node)) node else null }
+        val workFolders = discoverWorkFolders(workCandidates)
         (direct + workFolders).forEach { node ->
             val workCategory = inheritedCategory ?: if (category == "all") null else category
             workCategory?.let { homeCategoryCache[homeNodeKey(node)] = it }
@@ -229,7 +240,7 @@ class TeleboxProvider : MainAPI() {
             async {
                 // لا تعرض الصفحة الرئيسية الحاويات أو البطاقات التي لا تملك صورة حقيقية.
                 val poster = if (isDirectory(node)) {
-                    cloudThumbnail(node) ?: posterFor(node, isSeries = true)
+                    cloudThumbnail(node) ?: withTimeoutOrNull(700L) { posterFor(node, isSeries = category != "movies") }
                 } else cloudThumbnail(node)
                 val url = publicToken?.let { nodeUrl(it, node) } ?: accountNodeUrl(node)
                 newMovieSearchResponse(displayName(node), url, TvType.Movie) { posterUrl = poster }
@@ -569,11 +580,10 @@ class TeleboxProvider : MainAPI() {
             val category = categoryFromName(container) ?: inheritedCategory
             collectSearchWorks(container.path("id").asText(), depth + 1, category, output)
         }
-        for (work in nodes.filter { isDirectory(it) && !isGenericContainer(it) && !isStructuralFolder(it) }) {
-            if (isWorkFolder(work)) {
-                inheritedCategory?.let { homeCategoryCache[homeNodeKey(work)] = it }
-                output.add(work)
-            }
+        val workCandidates = nodes.filter { isDirectory(it) && !isGenericContainer(it) && !isStructuralFolder(it) }
+        for (work in discoverWorkFolders(workCandidates)) {
+            inheritedCategory?.let { homeCategoryCache[homeNodeKey(work)] = it }
+            output.add(work)
         }
         return output.distinctBy { TitleParser.identity(displayName(it)) }
     }
