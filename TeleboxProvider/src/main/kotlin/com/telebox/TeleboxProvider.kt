@@ -182,9 +182,12 @@ class TeleboxProvider : MainAPI() {
         if (depth > 3) return@coroutineScope emptyList()
         val nodes = accountList(pid)
         val direct = if (category == "all" && !insideCategoryContainer) nodes.filter(::isVideoFile) else emptyList()
-        val workCandidates = nodes.filter { isDirectory(it) && !isGenericContainer(it) && !isStructuralFolder(it) }
-            .filter { insideCategoryContainer && (inheritedCategory == category || category == "all") }
-        val workFolders = discoverWorkFolders(workCandidates)
+        // لا نفحص محتوى كل مجلد هنا؛ ذلك يحوّل الصفحة إلى N+1 طلبات ويؤخر ظهورها.
+        // التحقق التفصيلي وقراءة المواسم والحلقات يتم عند فتح بطاقة العمل داخل load().
+        val workFolders = nodes.filter {
+            isDirectory(it) && !isGenericContainer(it) && !isStructuralFolder(it) &&
+                insideCategoryContainer && (inheritedCategory == category || category == "all")
+        }
         (direct + workFolders).forEach { node ->
             val workCategory = inheritedCategory ?: if (category == "all") null else category
             workCategory?.let { homeCategoryCache[homeNodeKey(node)] = it }
@@ -452,7 +455,7 @@ class TeleboxProvider : MainAPI() {
             val pageItems = root.path("data").path("list").toList()
                 .filter { it.path("pid").asText(pid) == pid }
             result += pageItems
-            if (pageItems.size < 100) break
+            if (pageItems.size < 100 || page >= 5) break
             page++
         }
         val immutable = result.toList()
