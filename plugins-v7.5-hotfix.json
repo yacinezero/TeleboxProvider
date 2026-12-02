@@ -1,0 +1,17 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.5-hotfix-v38/TeleboxProvider-v7.5-hotfix-v38.cs3",
+    "status": 1,
+    "version": 38,
+    "name": "Telebox / Linkbox (v7.5 loading hotfix)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "Loading hotfix: explicit HTTP timeouts, isolated folder errors, parallel discovery, and time-limited optional posters. CDN playback unchanged.",
+    "fileSize": 71566,
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
