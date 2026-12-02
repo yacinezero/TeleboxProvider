@@ -65,6 +65,7 @@ class TeleboxProvider : MainAPI() {
     private val accountListCache = ConcurrentHashMap<String, CachedList>()
     private val homeDiscoveryCache = ConcurrentHashMap<String, CachedList>()
     private val publicHomeCache = ConcurrentHashMap<String, CachedList>()
+    private val homeCategoryCache = ConcurrentHashMap<String, String>()
 
     private val savedShareUrl: String
         get() = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)
@@ -111,6 +112,18 @@ class TeleboxProvider : MainAPI() {
         }
     }
 
+    private fun categoryFromName(node: JsonNode): String? {
+        val text = displayName(node).lowercase()
+        return when {
+            listOf("anime", "انمي", "أنمي", "animation", "cartoon", "رسوم", "كرتون").any(text::contains) -> "anime"
+            listOf("series", "مسلسل", "مسلسلات", "tv", "show", "أجنبي", "اجنبي").any(text::contains) -> "foreign-series"
+            listOf("movie", "film", "افلام", "أفلام", "فيلم").any(text::contains) -> "movies"
+            else -> null
+        }
+    }
+
+    private fun homeNodeKey(node: JsonNode): String = "${node.path("id").asText()}:${itemId(node)}"
+
     private fun isGenericContainer(node: JsonNode): Boolean {
         if (!isDirectory(node)) return false
         val title = displayName(node).trim().lowercase()
@@ -127,7 +140,8 @@ class TeleboxProvider : MainAPI() {
         pid: String,
         category: String,
         depth: Int = 0,
-        insideCategoryContainer: Boolean = false
+        insideCategoryContainer: Boolean = false,
+        inheritedCategory: String? = null
     ): List<JsonNode> = coroutineScope {
         if (depth > 1) return@coroutineScope emptyList()
         val nodes = accountList(pid)
@@ -135,13 +149,17 @@ class TeleboxProvider : MainAPI() {
         val workFolders = nodes.filter {
             isDirectory(it) && !isGenericContainer(it) && (insideCategoryContainer || categoryMatches(it, category))
         }
+        (direct + workFolders).forEach { node ->
+            inheritedCategory?.let { homeCategoryCache[homeNodeKey(node)] = it }
+        }
         val containers = nodes.filter { isDirectory(it) && isGenericContainer(it) }.take(4)
         val nested = containers.map { container ->
             async {
                 folderSemaphore.withPermit {
                     val matchesCategory = category == "all" || categoryMatches(container, category)
+                    val childCategory = categoryFromName(container) ?: inheritedCategory
                     if (matchesCategory) collectHomeNodes(
-                        container.path("id").asText(), category, depth + 1, true
+                        container.path("id").asText(), category, depth + 1, true, childCategory
                     ) else emptyList()
                 }
             }
@@ -165,12 +183,14 @@ class TeleboxProvider : MainAPI() {
     }
 
     private suspend fun homeCards(nodes: List<JsonNode>, publicToken: String?, category: String): List<SearchResponse> = coroutineScope {
-        val selected = nodes.filter { categoryMatches(it, category) }
+        val selected = nodes.filter {
+            category == "all" || homeCategoryCache[homeNodeKey(it)] == category || categoryMatches(it, category)
+        }
         val ordered = if (randomRowsEnabled()) {
             selected.shuffled()
         } else {
             selected.sortedByDescending { nodeDate(it) }
-        }.take(12)
+        }.take(24)
         ordered.map { node ->
             async {
                 // لا تعرض الصفحة الرئيسية الحاويات أو البطاقات التي لا تملك صورة حقيقية.
