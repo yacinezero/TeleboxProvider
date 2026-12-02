@@ -58,6 +58,16 @@ object TitleParser {
         return ParsedTitle(value, year, finalSeason, episode, part, label)
     }
 
+    fun normalized(raw: String): String = normalizeArabic(clean(raw).title)
+        .lowercase()
+        .replace(Regex("\\b(?:part|cd|disc|season|الموسم|الجزء)\\s*[-._ ]*\\d+\\b"), " ")
+        .replace(Regex("\\[[^]]*]"), " ")
+        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    fun identity(raw: String): String = normalized(raw)
+
     private fun normalizeArabic(value: String): String = value
         .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
         .replace('ى', 'ي').replace('ة', 'ه')
