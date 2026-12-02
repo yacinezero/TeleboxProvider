@@ -1,0 +1,17 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.5-media-v40/TeleboxProvider-v7.5-media-v40.cs3",
+    "status": 1,
+    "version": 40,
+    "name": "Telebox / Linkbox (v7.5 media fix)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "Media fix: recognizes compound Anime/Animation and Cartoon containers and fetches metadata posters for files with a bounded timeout. CDN playback unchanged.",
+    "fileSize": 71543,
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]

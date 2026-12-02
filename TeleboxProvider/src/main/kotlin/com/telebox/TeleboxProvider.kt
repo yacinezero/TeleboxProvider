@@ -126,7 +126,7 @@ class TeleboxProvider : MainAPI() {
         return when {
             listOf("movie", "film", "افلام", "أفلام", "فيلم").any(text::contains) -> "movies"
             listOf("series", "مسلسل", "مسلسلات", "show").any(text::contains) -> "series"
-            listOf("anime", "انمي", "أنمي").any(text::contains) -> "anime"
+            listOf("anime", "animation", "انمي", "أنمي").any(text::contains) -> "anime"
             listOf("cartoon", "رسوم", "كرتون").any(text::contains) -> "cartoon"
             else -> null
         }
@@ -151,6 +151,9 @@ class TeleboxProvider : MainAPI() {
         return title.matches(Regex("(?i)^(?:season|الموسم|part|الجزء|disc|cd)\\s*[-._ ]*\\d+$")) ||
             title.matches(Regex("^\\d{1,2}$"))
     }
+
+    private fun isCategoryContainer(node: JsonNode): Boolean =
+        isGenericContainer(node) || categoryFromName(node) != null
 
     private suspend fun isWorkFolder(node: JsonNode, depth: Int = 0): Boolean {
         if (!isDirectory(node) || depth > 2) return false
@@ -192,7 +195,7 @@ class TeleboxProvider : MainAPI() {
             val workCategory = inheritedCategory ?: if (category == "all") null else category
             workCategory?.let { homeCategoryCache[homeNodeKey(node)] = it }
         }
-        val containers = nodes.filter { isDirectory(it) && isGenericContainer(it) }
+        val containers = nodes.filter { isDirectory(it) && isCategoryContainer(it) }
         val nested = containers.map { container ->
             async {
                 folderSemaphore.withPermit {
@@ -252,8 +255,10 @@ class TeleboxProvider : MainAPI() {
             async {
                 // لا تعرض الصفحة الرئيسية الحاويات أو البطاقات التي لا تملك صورة حقيقية.
                 val poster = if (isDirectory(node)) {
-                    cloudThumbnail(node) ?: withTimeoutOrNull(700L) { posterFor(node, isSeries = category != "movies") }
-                } else cloudThumbnail(node)
+                    cloudThumbnail(node) ?: withTimeoutOrNull(1000L) { posterFor(node, isSeries = category != "movies") }
+                } else {
+                    cloudThumbnail(node) ?: withTimeoutOrNull(1000L) { posterFor(node, isSeries = category != "movies") }
+                }
                 val url = publicToken?.let { nodeUrl(it, node) } ?: accountNodeUrl(node)
                 newMovieSearchResponse(displayName(node), url, TvType.Movie) { posterUrl = poster }
             }
