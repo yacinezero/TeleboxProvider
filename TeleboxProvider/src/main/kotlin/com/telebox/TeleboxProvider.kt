@@ -35,6 +35,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * Linkbox public-share provider.
@@ -59,7 +60,11 @@ class TeleboxProvider : MainAPI() {
     )
 
     private val mapper = jacksonObjectMapper()
-    private val http = OkHttpClient()
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .build()
     private val folderSemaphore = Semaphore(6)
     private val homeDiscoveryMutex = Mutex()
     private val accountListMutexes = ConcurrentHashMap<String, Mutex>()
@@ -159,7 +164,9 @@ class TeleboxProvider : MainAPI() {
         nodes.map { node ->
             async {
                 folderSemaphore.withPermit {
-                    if (withTimeoutOrNull(1200L) { isWorkFolder(node) } == true) node else null
+                    val found = runCatching { withTimeoutOrNull(1200L) { isWorkFolder(node) } == true }
+                        .getOrDefault(false)
+                    if (found) node else null
                 }
             }
         }.awaitAll().filterNotNull()
@@ -189,9 +196,11 @@ class TeleboxProvider : MainAPI() {
                     val rootCategory = categoryFromName(container)
                     val matchesCategory = category == "all" || rootCategory == category
                     val childCategory = categoryFromName(container) ?: inheritedCategory
-                    if (matchesCategory) collectHomeNodes(
-                        container.path("id").asText(), category, depth + 1, true, childCategory
-                    ) else emptyList()
+                    if (matchesCategory) runCatching {
+                        collectHomeNodes(
+                            container.path("id").asText(), category, depth + 1, true, childCategory
+                        )
+                    }.getOrDefault(emptyList()) else emptyList()
                 }
             }
         }.awaitAll().flatten()

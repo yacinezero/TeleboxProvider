@@ -1,13 +1,13 @@
 [
   {
-    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.5-speed-v37/TeleboxProvider-v7.5-speed-v37.cs3",
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.5-hotfix-v38/TeleboxProvider-v7.5-hotfix-v38.cs3",
     "status": 1,
-    "version": 37,
-    "name": "Telebox / Linkbox (v7.5 speed fix)",
+    "version": 38,
+    "name": "Telebox / Linkbox (v7.5 loading hotfix)",
     "internalName": "TeleboxProvider",
     "authors": ["yacinezero"],
-    "description": "Speed fix: parallel bounded folder discovery and time-limited optional poster lookups. CDN playback unchanged.",
-    "fileSize": 71095,
+    "description": "Loading hotfix: explicit HTTP timeouts, isolated folder errors, parallel discovery, and time-limited optional posters. CDN playback unchanged.",
+    "fileSize": 71566,
     "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
     "language": "all",
     "tvTypes": ["Movie", "TvSeries", "Others"],
