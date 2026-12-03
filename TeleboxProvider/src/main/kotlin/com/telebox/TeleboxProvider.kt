@@ -129,10 +129,10 @@ class TeleboxProvider : MainAPI() {
     private fun categoryFromName(node: JsonNode): String? {
         val text = displayName(node).lowercase()
         return when {
-            listOf("anime", "animation", "انمي", "أنمي").any(text::contains) -> "anime"
-            listOf("cartoon", "رسوم", "كرتون").any(text::contains) -> "cartoon"
-            listOf("series", "مسلسل", "مسلسلات", "show").any(text::contains) -> "series"
-            listOf("movie", "film", "افلام", "أفلام", "فيلم").any(text::contains) -> "movies"
+            listOf("anime", "انمي", "أنمي", "ياباني", "japanese anime").any(text::contains) -> "anime"
+            listOf("cartoon", "cartoons", "رسوم", "كرتون", "kids", "children", "animated").any(text::contains) -> "cartoon"
+            listOf("series", "مسلسل", "مسلسلات", "show", "tv shows").any(text::contains) -> "series"
+            listOf("movie", "film", "افلام", "أفلام", "فيلم", "أفلام أجنبية").any(text::contains) -> "movies"
             else -> null
         }
     }
@@ -249,7 +249,7 @@ class TeleboxProvider : MainAPI() {
 
     private suspend fun homeCards(nodes: List<JsonNode>, publicToken: String?, category: String, page: Int = 0): List<SearchResponse> = coroutineScope {
         val selected = nodes.filter {
-            category == "all" || homeCategoryCache[homeNodeKey(it)] == category
+            category == "all" || publicToken != null || homeCategoryCache[homeNodeKey(it)] == category
         }
         val ordered = if (randomRowsEnabled()) {
             selected.shuffled()
@@ -404,6 +404,39 @@ class TeleboxProvider : MainAPI() {
         }
     }
 
+    private suspend fun collectPublicHomeNodes(
+        token: String,
+        pid: String,
+        category: String,
+        depth: Int = 0,
+        insideCategory: Boolean = false,
+        inheritedCategory: String? = null
+    ): List<JsonNode> {
+        if (depth > 4) return emptyList()
+        val nodes = listByTokenPid(token, pid)
+        val result = mutableListOf<JsonNode>()
+        val currentCategory = inheritedCategory ?: nodes.firstOrNull { isCategoryContainer(it) }
+            ?.let(::categoryFromName)
+        nodes.filter { isVideoFile(it) && (category == "all" || currentCategory == category) }
+            .forEach(result::add)
+        nodes.filter { isDirectory(it) && !isStructuralFolder(it) && !isCategoryContainer(it) }
+            .filter { category == "all" || insideCategory && currentCategory == category }
+            .forEach(result::add)
+        nodes.filter { isDirectory(it) }.forEach { child ->
+            val childCategory = categoryFromName(child) ?: currentCategory
+            if (category == "all" || childCategory == category || insideCategory && currentCategory == category) {
+                result += collectPublicHomeNodes(
+                    token, child.path("id").asText(), category, depth + 1,
+                    insideCategory = insideCategory || childCategory != null,
+                    inheritedCategory = childCategory
+                )
+            }
+        }
+        return result.distinctBy { "${it.path("id").asText()}:${itemId(it)}" }
+            .distinctBy { TitleParser.identity(displayName(it)) }
+            .take(500)
+    }
+
     private suspend fun listByTokenPid(shareToken: String, pid: String): List<JsonNode> {
         val token = savedToken.takeIf { it.isNotBlank() }?.let { "&token=${encode(it)}" }.orEmpty()
         val url = "$mainUrl/api/file/share_out_list/?pageSize=50&shareToken=${encode(shareToken)}&pid=${encode(pid)}$token"
@@ -556,12 +589,13 @@ class TeleboxProvider : MainAPI() {
     }
 
     private fun cloudThumbnail(node: JsonNode): String? {
-        val keys = setOf("thumb", "thumbnail", "cover", "preview", "vgroup")
+        val keys = setOf("thumb", "thumbnail", "thumburl", "thumbnailurl", "cover", "coverurl", "poster", "posterurl", "preview", "previewurl", "image", "imageurl", "vgroup")
         fun scan(value: JsonNode, depth: Int): String? {
-            if (depth > 3) return null
+            if (depth > 4) return null
             if (value.isObject) {
                 value.fields().forEach { (key, child) ->
-                    if (key.lowercase() in keys) {
+                    val lowerKey = key.lowercase()
+                    if (lowerKey in keys || lowerKey.contains("thumb") || lowerKey.contains("cover") || lowerKey.contains("poster")) {
                         val url = child.asText("")
                         if (url.startsWith("http://") || url.startsWith("https://")) return url
                     }
@@ -577,6 +611,22 @@ class TeleboxProvider : MainAPI() {
         val ext = node.path("ext_json").asText("").takeIf { it.trim().startsWith("{") || it.trim().startsWith("[") }
             ?: node.path("extJson").asText("")
         return ext.takeIf { it.isNotBlank() }?.let { raw -> runCatching { scan(mapper.readTree(raw), 0) }.getOrNull() }
+    }
+
+    private fun nodePlot(node: JsonNode): String? {
+        val keys = setOf("plot", "summary", "synopsis", "description", "intro", "desc")
+        fun scan(value: JsonNode, depth: Int): String? {
+            if (depth > 3) return null
+            if (value.isObject) {
+                value.fields().forEach { (key, child) ->
+                    if (key.lowercase() in keys) child.asText("").replace(Regex("<[^>]*>"), "").trim()
+                        .takeIf { it.isNotBlank() }?.let { return it }
+                    scan(child, depth + 1)?.let { return it }
+                }
+            } else if (value.isArray) value.forEach { scan(it, depth + 1)?.let { return it } }
+            return null
+        }
+        return scan(node, 0)
     }
 
     private fun cloudDurationSeconds(node: JsonNode): Int? {
@@ -638,8 +688,10 @@ class TeleboxProvider : MainAPI() {
         val link = savedShareUrl
         if (link.isBlank() && !hasPrivateLogin) return newHomePageResponse(emptyList(), false)
         val items = if (link.isNotBlank()) {
-            val (token, _) = shareParts(link)
-            homeCards(publicHomeList(link), token, category, page)
+            val (token, rootPid) = shareParts(link)
+            val nodes = if (category == "all") publicHomeList(link)
+            else collectPublicHomeNodes(token, rootPid, category)
+            homeCards(nodes, token, category, page)
         } else {
             val pid = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)
                 ?.getString(TeleboxPlugin.KEY_FOLDER_ID, "0").orEmpty()
@@ -708,7 +760,7 @@ class TeleboxProvider : MainAPI() {
                 val (node, path, _) = orderedVideos.first()
                 val parsed = TitleParser.clean(path.substringAfterLast("/"))
                 val poster = if (postersEnabled) MetadataManager.poster(parsed.title, parsed.year, false, tmdbKey) else null
-                val plot = MetadataManager.plot(parsed.title, parsed.year, false, tmdbKey)
+                val plot = nodePlot(node) ?: MetadataManager.plot(parsed.title, parsed.year, false, tmdbKey)
                 return newMovieLoadResponse(parsed.title, url, TvType.Movie, accountNodeUrl(node)) {
                     posterUrl = poster
                     year = parsed.year

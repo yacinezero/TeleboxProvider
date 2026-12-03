@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.8/TeleboxProvider-v7.8.cs3",
+    "status": 1,
+    "version": 43,
+    "name": "Telebox / Linkbox (v7.8 test)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.8: fixed public nested category rows including cartoon, bypassed stale private-only category filtering for public folders, expanded cloud thumbnail field detection, added thumbnail fallback for Wikipedia posters, and used file metadata as a plot fallback. CDN playback path unchanged.",
+    "fileSize": 81607,
+    "sha256": "b4d92818044106853c25113d59603ff9efc32dbb0ba44c5e54505ac0e434ebef",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]

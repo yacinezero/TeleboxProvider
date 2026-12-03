@@ -98,7 +98,10 @@ object MetadataManager {
             ?: return null
         val candidate = root.path("title").asText("")
         if (!accepted(candidate, title, year, year)) return null
-        return root.path("originalimage").path("source").asText("").takeIf { it.startsWith("http") }
+        return sequenceOf(
+            root.path("originalimage").path("source").asText(""),
+            root.path("thumbnail").path("source").asText("")
+        ).firstOrNull { it.startsWith("http") }
     }
 
     suspend fun plot(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? {
