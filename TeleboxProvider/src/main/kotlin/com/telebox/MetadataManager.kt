@@ -1,219 +1,96 @@
 package com.telebox
 
+import android.content.Context
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.io.File
 import kotlin.math.abs
+import kotlin.math.max
 
 object MetadataManager {
-    private const val POSITIVE_TTL = 30L * 24 * 60 * 60 * 1000
-    private const val NEGATIVE_TTL = 24L * 60 * 60 * 1000
+    private const val POS = 30L * 24 * 3600 * 1000
+    private const val NEG = 24L * 3600 * 1000
     private val mapper = jacksonObjectMapper()
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .callTimeout(4, TimeUnit.SECONDS)
-        .build()
-    private val semaphore = Semaphore(4)
-    private data class Cached(val expiresAt: Long, val value: String?)
-    private val cache = ConcurrentHashMap<String, Cached>()
+    private val client = OkHttpClient.Builder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(4, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS).build()
+    private val sem = Semaphore(4)
+    private data class Entry(val exp: Long, val poster: String?, val plot: String?)
+    private val mem = ConcurrentHashMap<String, Entry>()
+    @Volatile private var disk: File? = null
 
-    suspend fun cachedPoster(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? {
-        val parsed = TitleParser.clean(title)
-        val key = cacheKey(parsed.title, year ?: parsed.year, isSeries)
-        val now = System.currentTimeMillis()
-        cache[key]?.takeIf { it.expiresAt > now }?.let { return it.value }
-        readDisk(key, now)?.let { disk ->
-            cache[key] = Cached(disk.first, disk.second)
-            return disk.second
-        }
-        return null
+    fun attach(ctx: Context) {
+        disk = File(ctx.cacheDir, "telebox-meta.json")
+        runCatching { mapper.readTree(disk!!.readText()).fields().forEach { (k, v) -> mem[k] = Entry(v.path("exp").asLong(), v.path("p").asText("").ifBlank { null }, v.path("s").asText("").ifBlank { null }) } }
     }
-
-    suspend fun poster(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? {
-        val parsed = TitleParser.clean(title)
-        val normalized = TitleParser.normalized(parsed.title)
-        val effectiveYear = year ?: parsed.year
-        val key = cacheKey(normalized, effectiveYear, isSeries)
-        val now = System.currentTimeMillis()
-        cache[key]?.takeIf { it.expiresAt > now }?.let { return it.value }
-        readDisk(key, now)?.let { disk ->
-            cache[key] = Cached(disk.first, disk.second)
-            return disk.second
-        }
-        val result = semaphore.withPermit {
-            findPoster(parsed.title, effectiveYear, isSeries, tmdbKey)
-        }
-        cache[key] = Cached(now + if (result == null) NEGATIVE_TTL else POSITIVE_TTL, result)
-        writeDisk(key, now + if (result == null) NEGATIVE_TTL else POSITIVE_TTL, result)
-        return result
+    private fun save() = runCatching {
+        val root = mapper.createObjectNode()
+        mem.forEach { (k, v) -> root.putObject(k).put("exp", v.exp).put("p", v.poster ?: "").put("s", v.plot ?: "") }
+        disk?.parentFile?.mkdirs(); disk?.writeText(mapper.writeValueAsString(root))
     }
+    private fun key(title: String, year: Int?, series: Boolean) = "${TitleParser.normalized(title)}:${year ?: 0}:${if (series) "s" else "m"}"
 
-    private fun diskFile(key: String): File? = TeleboxProvider.appContext?.let {
-        File(File(File(it.cacheDir, "telebox"), "posters"), "${key.hashCode()}.cache")
+    fun cachedPoster(title: String, isSeries: Boolean): String? {
+        val p = TitleParser.clean(title, true)
+        return mem[key(p.title, p.year, isSeries)]?.takeIf { it.exp > System.currentTimeMillis() }?.poster
     }
+    suspend fun cachedPoster(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? = cachedPoster(title, isSeries)
+    suspend fun poster(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? = entry(title, year, isSeries, tmdbKey).poster
+    suspend fun posterAndCache(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? = poster(title, year, isSeries, tmdbKey)
+    suspend fun plot(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? = entry(title, year, isSeries, tmdbKey).plot
 
-    private fun readDisk(key: String, now: Long): Pair<Long, String?>? = runCatching {
-        val file = diskFile(key) ?: return null
-        if (!file.exists()) return null
-        val lines = file.readLines()
-        val expires = lines.firstOrNull()?.toLongOrNull() ?: return null
-        if (expires <= now) return null
-        expires to lines.drop(1).joinToString("\n").takeUnless { it == "__NULL__" }
-    }.getOrNull()
-
-    private fun writeDisk(key: String, expires: Long, value: String?) = runCatching {
-        val file = diskFile(key) ?: return@runCatching Unit
-        file.parentFile?.mkdirs()
-        file.writeText("$expires\n${value ?: "__NULL__"}")
+    private suspend fun entry(title: String, year: Int?, series: Boolean, tmdbKey: String): Entry {
+        val p = TitleParser.clean(title, true); val y = year ?: p.year; val k = key(p.title, y, series); val now = System.currentTimeMillis()
+        mem[k]?.takeIf { it.exp > now }?.let { return it }
+        val fetched = sem.withPermit { fetch(p.title, y, series, tmdbKey) }
+        val result = Entry(now + if (fetched.poster == null && fetched.plot == null) NEG else POS, fetched.poster, fetched.plot)
+        mem[k] = result; save(); return result
     }
-
-    private fun cacheKey(title: String, year: Int?, isSeries: Boolean): String =
-        "${TitleParser.normalized(title)}:${year ?: 0}:${if (isSeries) "series" else "movie"}"
-
-    private fun findPoster(title: String, year: Int?, isSeries: Boolean, tmdbKey: String): String? {
-        if (isSeries) {
-            findTvMaze(title, year)?.let { return it }
-            findImdb(title, year, series = true)?.let { return it }
-        } else {
-            findImdb(title, year, series = false)?.let { return it }
-        }
-        if (tmdbKey.isNotBlank()) findTmdb(title, year, isSeries, tmdbKey)?.let { return it }
-        findWikipedia(title, year)?.let { return it }
-        return null
+    private fun fetch(title: String, year: Int?, series: Boolean, tmdbKey: String): Entry {
+        var poster: String? = null; var plot: String? = null
+        if (series) tvMaze(title, year)?.let { poster = it.first; plot = it.second }
+        if (poster == null) imdb(title, year, series)?.let { poster = it }
+        if (tmdbKey.isNotBlank() && (poster == null || plot == null)) tmdb(title, year, series, tmdbKey)?.let { if (poster == null) poster = it.first; if (plot == null) plot = it.second }
+        if (poster == null || plot == null) wikipedia(title, year)?.let { if (poster == null) poster = it.first; if (plot == null) plot = it.second }
+        return Entry(0, poster, plot)
     }
-
-    suspend fun posterAndCache(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = "") =
-        poster(title, year, isSeries, tmdbKey)
-
-    private fun findWikipedia(title: String, year: Int?): String? {
-        val root = runCatching { get("https://en.wikipedia.org/api/rest_v1/page/summary/${encode(title)}") }.getOrNull()
-            ?: return null
-        val candidate = root.path("title").asText("")
-        if (!accepted(candidate, title, year, year)) return null
-        return sequenceOf(
-            root.path("originalimage").path("source").asText(""),
-            root.path("thumbnail").path("source").asText("")
-        ).firstOrNull { it.startsWith("http") }
-    }
-
-    suspend fun plot(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? {
-        if (isSeries) {
-            runCatching { get("https://api.tvmaze.com/search/shows?q=${encode(title)}") }
-                .getOrNull()?.asSequence()?.mapNotNull { item ->
-                    val show = item.path("show")
-                    if (accepted(show.path("name").asText(""), title,
-                            show.path("premiered").asText("").take(4).toIntOrNull(), year))
-                        show.path("summary").asText("").replace(Regex("<[^>]*>"), "").trim().takeIf { it.isNotBlank() }
-                    else null
-                }?.firstOrNull()?.let { return it }
-        }
-        val wiki = runCatching { get("https://en.wikipedia.org/api/rest_v1/page/summary/${encode(title)}") }.getOrNull()
-        if (wiki != null && accepted(wiki.path("title").asText(""), title, year, year))
-            wiki.path("extract").asText("").takeIf { it.isNotBlank() }?.let { return it }
-        if (tmdbKey.isNotBlank()) {
-            val kind = if (isSeries) "tv" else "movie"
-            val root = runCatching { get("https://api.themoviedb.org/3/search/$kind?api_key=${encode(tmdbKey)}&query=${encode(title)}&language=en") }.getOrNull()
-            root?.path("results")?.asSequence()?.mapNotNull { item ->
-                val candidate = item.path("title").asText(item.path("name").asText(""))
-                if (accepted(candidate, title, null, year)) item.path("overview").asText("").takeIf { it.isNotBlank() } else null
-            }?.firstOrNull()?.let { return it }
-        }
-        return null
-    }
-
-    private fun findTvMaze(title: String, year: Int?): String? {
-        val root = runCatching { get("https://api.tvmaze.com/search/shows?q=${encode(title)}") }.getOrNull()
-            ?: return null
-        return root.elements().asSequence()
-            .mapNotNull { item ->
-                val show = item.path("show")
-                val candidate = show.path("name").asText("")
-                if (!accepted(candidate, title, show.path("premiered").asText("").take(4).toIntOrNull(), year)) null
-                else show.path("image").path("original").asText("").takeIf { it.startsWith("http") }
-            }
-            .firstOrNull()
-    }
-
-    private fun findImdb(title: String, year: Int?, series: Boolean): String? {
-        val first = title.firstOrNull()?.lowercaseChar() ?: return null
-        val root = runCatching {
-            get("https://v2.sg.media-imdb.com/suggestion/$first/${encode(title)}.json")
-        }.getOrNull() ?: return null
-        return root.path("d").asSequence()
-            .filter { item ->
-                val qid = item.path("qid").asText("")
-                if (series) qid == "tvSeries" else qid == "movie"
-            }
-            .filter { item ->
-                accepted(item.path("l").asText(""), title, item.path("y").asInt(0).takeIf { it > 0 }, year)
-            }
-            .mapNotNull { it.path("i").path("imageUrl").asText("").takeIf { it.startsWith("http") } }
-            .firstOrNull()
-            ?.replace("_V1_.jpg", "_V1_QL75_UX500_.jpg")
-    }
-
-    private fun findTmdb(title: String, year: Int?, isSeries: Boolean, key: String): String? {
-        val kind = if (isSeries) "tv" else "movie"
-        val url = "https://api.themoviedb.org/3/search/$kind?api_key=${encode(key)}&query=${encode(title)}&language=en"
-        val root = runCatching { get(url) }.getOrNull() ?: return null
-        return root.path("results").asSequence().mapNotNull { item ->
-            val candidate = item.path("title").asText(item.path("name").asText(""))
-            val date = item.path("release_date").asText(item.path("first_air_date").asText(""))
-            val poster = item.path("poster_path").asText("")
-            if (accepted(candidate, title, date.take(4).toIntOrNull(), year) && poster.isNotBlank()) {
-                "https://image.tmdb.org/t/p/w500$poster"
-            } else null
+    private fun tvMaze(title: String, year: Int?): Pair<String?, String?>? {
+        val root = runCatching { get("https://api.tvmaze.com/search/shows?q=${enc(title)}") }.getOrNull() ?: return null
+        if (!root.isArray) return null
+        return root.elements().asSequence().mapNotNull { item ->
+            val show = item.path("show"); val name = show.path("name").asText(""); val y = show.path("premiered").asText("").take(4).toIntOrNull()
+            if (!accepted(name, title, y, year)) null else show.path("image").path("original").asText("").ifBlank { null } to show.path("summary").asText("").replace(Regex("<[^>]*>"), "").ifBlank { null }
         }.firstOrNull()
     }
-
-    private fun accepted(candidate: String, requested: String, candidateYear: Int?, requestedYear: Int?): Boolean {
-        val left = TitleParser.normalized(candidate)
-        val right = TitleParser.normalized(requested)
-        if (left.isBlank() || right.isBlank()) return false
-        val a = left.split(" ").filter { it.isNotBlank() }.toSet()
-        val b = right.split(" ").filter { it.isNotBlank() }.toSet()
-        val jaccard = if (a.isEmpty() && b.isEmpty()) 1.0 else a.intersect(b).size.toDouble() / a.union(b).size
-        val charRatio = levenshteinSimilarity(left, right)
-        val exactTokens = a == b
-        val containment = (a.containsAll(b) || b.containsAll(a)) &&
-            (requestedYear == null || candidateYear == null || abs(candidateYear - requestedYear) <= 1)
-        if (!exactTokens && jaccard < 0.6 && charRatio < 0.85 && !containment) return false
-        if (jaccard < 0.5) return false
-        return requestedYear == null || candidateYear == null || abs(candidateYear - requestedYear) <= 1
+    private fun imdb(title: String, year: Int?, series: Boolean): String? {
+        val first = title.firstOrNull()?.lowercaseChar() ?: return null
+        val root = runCatching { get("https://v2.sg.media-imdb.com/suggestion/$first/${enc(title)}.json") }.getOrNull() ?: return null
+        return root.path("d").elements().asSequence().filter { it.path("qid").asText("") == if (series) "tvSeries" else "movie" }.filter { accepted(it.path("l").asText(""), title, it.path("y").asInt(0).takeIf { y -> y > 0 }, year) }.mapNotNull { it.path("i").path("imageUrl").asText("").ifBlank { null } }.firstOrNull()
     }
-
-    private fun levenshteinSimilarity(a: String, b: String): Double {
-        if (a == b) return 1.0
-        if (a.isBlank() || b.isBlank()) return 0.0
-        var previous = IntArray(b.length + 1) { it }
-        for (i in a.indices) {
-            val current = IntArray(b.length + 1)
-            current[0] = i + 1
-            for (j in b.indices) {
-                current[j + 1] = minOf(
-                    current[j] + 1,
-                    previous[j + 1] + 1,
-                    previous[j] + if (a[i] == b[j]) 0 else 1
-                )
-            }
-            previous = current
-        }
-        return 1.0 - previous[b.length].toDouble() / maxOf(a.length, b.length)
+    private fun tmdb(title: String, year: Int?, series: Boolean, key: String): Pair<String?, String?>? {
+        val kind = if (series) "tv" else "movie"; val root = runCatching { get("https://api.themoviedb.org/3/search/$kind?api_key=${enc(key)}&query=${enc(title)}&language=en") }.getOrNull() ?: return null
+        return root.path("results").elements().asSequence().mapNotNull { item ->
+            val name = item.path("title").asText(item.path("name").asText("")); val y = item.path("release_date").asText(item.path("first_air_date").asText("")).take(4).toIntOrNull(); val p = item.path("poster_path").asText("").ifBlank { null }
+            if (!accepted(name, title, y, year)) null else (p?.let { "https://image.tmdb.org/t/p/w500$it" } to item.path("overview").asText("").ifBlank { null })
+        }.firstOrNull()
     }
-
-    private fun get(url: String): JsonNode? = client.newCall(
-        Request.Builder().url(url).header("User-Agent", TeleboxProvider.BROWSER_UA).build()
-    ).execute().use { response ->
-        if (!response.isSuccessful) null else response.body?.string()?.let(mapper::readTree)
+    private fun wikipedia(title: String, year: Int?): Pair<String?, String?>? {
+        val root = runCatching { get("https://en.wikipedia.org/api/rest_v1/page/summary/${enc(title)}") }.getOrNull() ?: return null
+        if (!accepted(root.path("title").asText(""), title, null, year)) return null
+        val p = root.path("originalimage").path("source").asText("").ifBlank { root.path("thumbnail").path("source").asText("") }.ifBlank { null }
+        return p to root.path("extract").asText("").ifBlank { null }
     }
-
-    private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
+    private fun accepted(candidate: String, requested: String, cy: Int?, ry: Int?): Boolean {
+        val a = TitleParser.normalized(candidate); val b = TitleParser.normalized(requested); if (a.isBlank() || b.isBlank()) return false
+        val aa = a.split(" ").toSet(); val bb = b.split(" ").toSet(); val jac = aa.intersect(bb).size.toDouble() / aa.union(bb).size.coerceAtLeast(1); val lev = 1.0 - levenshtein(a, b).toDouble() / max(a.length, b.length).coerceAtLeast(1)
+        return max(jac, lev) >= 0.6 && (ry == null || cy == null || abs(cy - ry) <= 1)
+    }
+    private fun levenshtein(a: String, b: String): Int { var p = IntArray(b.length + 1) { it }; for (i in a.indices) { val c = IntArray(b.length + 1); c[0] = i + 1; for (j in b.indices) c[j + 1] = minOf(c[j] + 1, p[j + 1] + 1, p[j] + if (a[i] == b[j]) 0 else 1); p = c }; return p[b.length] }
+    private fun get(url: String): JsonNode? = client.newCall(Request.Builder().url(url).header("User-Agent", TeleboxProvider.BROWSER_UA).build()).execute().use { if (!it.isSuccessful) null else it.body?.string()?.let(mapper::readTree) }
+    private fun enc(v: String) = URLEncoder.encode(v, Charsets.UTF_8.name())
 }

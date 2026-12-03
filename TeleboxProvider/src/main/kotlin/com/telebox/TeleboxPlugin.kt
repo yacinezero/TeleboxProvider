@@ -9,6 +9,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class TeleboxPlugin : Plugin() {
     override fun load(context: Context) {
         TeleboxProvider.appContext = context.applicationContext
+        MetadataManager.attach(context.applicationContext)
         val provider = TeleboxProvider()
         registerMainAPI(provider)
         provider.startWarmup()

@@ -31,6 +31,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -73,12 +75,15 @@ class TeleboxProvider : MainAPI() {
     private val homeDiscoveryMutex = Mutex()
     private val accountListMutexes = ConcurrentHashMap<String, Mutex>()
     private val posterWarmupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val posterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val posterJobs = ConcurrentHashMap<String, Deferred<String?>>()
 
     private data class CachedList(val expiresAt: Long, val items: List<JsonNode>)
     private val accountListCache = ConcurrentHashMap<String, CachedList>()
     private val homeDiscoveryCache = ConcurrentHashMap<String, CachedList>()
     private val publicHomeCache = ConcurrentHashMap<String, CachedList>()
     private val homeCategoryCache = ConcurrentHashMap<String, String>()
+    private val homeChainCache = ConcurrentHashMap<String, String>()
 
     private val savedShareUrl: String
         get() = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)
@@ -153,8 +158,7 @@ class TeleboxProvider : MainAPI() {
 
     private fun isStructuralFolder(node: JsonNode): Boolean {
         val title = displayName(node).trim()
-        return title.matches(Regex("(?i)^(?:season|الموسم|part|الجزء|disc|cd)\\s*[-._ ]*\\d+$")) ||
-            title.matches(Regex("^\\d{1,2}$"))
+        return TitleParser.parseSeason(title) != null || TitleParser.parsePart(title) != null || Regex("^\\d{1,2}$").matches(title)
     }
 
     private fun isCategoryContainer(node: JsonNode): Boolean =
@@ -185,7 +189,8 @@ class TeleboxProvider : MainAPI() {
         category: String,
         depth: Int = 0,
         insideCategoryContainer: Boolean = false,
-        inheritedCategory: String? = null
+        inheritedCategory: String? = null,
+        folderPath: String = ""
     ): List<JsonNode> = coroutineScope {
         if (depth > 3) return@coroutineScope emptyList()
         val nodes = accountList(pid)
@@ -199,6 +204,7 @@ class TeleboxProvider : MainAPI() {
         (direct + workFolders).forEach { node ->
             val workCategory = inheritedCategory ?: if (category == "all") null else category
             workCategory?.let { homeCategoryCache[homeNodeKey(node)] = it }
+            if (folderPath.isNotBlank()) homeChainCache[homeNodeKey(node)] = folderPath
         }
         val containers = nodes.filter { isDirectory(it) && isCategoryContainer(it) }
         val nested = containers.map { container ->
@@ -209,7 +215,8 @@ class TeleboxProvider : MainAPI() {
                     val childCategory = categoryFromName(container) ?: inheritedCategory
                     if (matchesCategory) runCatching {
                         collectHomeNodes(
-                            container.path("id").asText(), category, depth + 1, true, childCategory
+                            container.path("id").asText(), category, depth + 1, true, childCategory,
+                            if (folderPath.isBlank()) displayName(container) else "$folderPath / ${displayName(container)}"
                         )
                     }.getOrDefault(emptyList()) else emptyList()
                 }
@@ -247,28 +254,32 @@ class TeleboxProvider : MainAPI() {
         }
     }
 
-    private suspend fun homeCards(nodes: List<JsonNode>, publicToken: String?, category: String, page: Int = 0): List<SearchResponse> = coroutineScope {
-        val selected = nodes.filter {
-            category == "all" || publicToken != null || homeCategoryCache[homeNodeKey(it)] == category
+    private fun posterDeferred(title: String, year: Int?, series: Boolean): Deferred<String?> {
+        val key = "${TitleParser.normalized(title)}:${year ?: 0}:${if (series) "s" else "m"}"
+        return posterJobs.computeIfAbsent(key) {
+            posterScope.async { MetadataManager.poster(title, year, series, tmdbKey) }.also { d -> d.invokeOnCompletion { posterJobs.remove(key) } }
         }
-        val ordered = if (randomRowsEnabled()) {
-            selected.shuffled()
-        } else {
-            selected.sortedByDescending { nodeDate(it) }
-        }.drop((page.coerceAtLeast(0)) * 48).take(48)
-        ordered.map { node ->
-            async {
-                val isSeries = category == "series" || category == "anime" || category == "cartoon"
-                val poster = cloudThumbnail(node) ?: MetadataManager.cachedPoster(
-                    displayName(node), TitleParser.clean(displayName(node)).year, isSeries, tmdbKey
-                )
-                if (poster == null) {
-                    posterWarmupScope.launch { posterFor(node, isSeries) }
-                }
-                val url = publicToken?.let { nodeUrl(it, node) } ?: accountNodeUrl(node)
-                newMovieSearchResponse(displayName(node), url, TvType.Movie) { posterUrl = poster }
-            }
-        }.awaitAll().filterNotNull()
+    }
+
+    private suspend fun isSeriesNode(node: JsonNode, category: String, publicToken: String?): Boolean {
+        if (category == "series" || category == "anime" || category == "cartoon") return true
+        if (publicToken != null || !isDirectory(node)) return false
+        val kids = runCatching { accountList(node.path("id").asText()) }.getOrDefault(emptyList())
+        return kids.count { isVideoFile(it) } > 1
+    }
+
+    private suspend fun homeCards(nodes: List<JsonNode>, publicToken: String?, category: String, page: Int = 0): List<SearchResponse> = coroutineScope {
+        val selected = nodes.filter { category == "all" || publicToken != null || homeCategoryCache[homeNodeKey(it)] == category }
+        val ordered = (if (randomRowsEnabled()) selected.shuffled() else selected.sortedByDescending { nodeDate(it) }).drop(page.coerceAtLeast(0) * 48).take(48)
+        ordered.map { node -> async {
+            val title = displayName(node)
+            val series = isSeriesNode(node, category, publicToken)
+            val year = TitleParser.clean(title, true).year
+            val poster = cloudThumbnail(node) ?: MetadataManager.cachedPoster(title, series)
+                ?: withTimeoutOrNull(2500L) { posterDeferred(title, year, series).await() }
+            val url = publicToken?.let { nodeUrl(it, node) } ?: accountNodeUrl(node, homeChainCache[homeNodeKey(node)])
+            newMovieSearchResponse(title, url, TvType.Movie) { posterUrl = poster }
+        } }.awaitAll()
     }
 
     private fun nodeDate(node: JsonNode): Long {
@@ -302,14 +313,12 @@ class TeleboxProvider : MainAPI() {
         }
     }
 
-    private fun accountNodeUrl(node: JsonNode): String {
+    private fun accountNodeUrl(node: JsonNode, chain: String? = null): String {
         val id = node.path("id").asLong(0)
-        val itemId = itemId(node)
+        val item = itemId(node)
         return if (isDirectory(node)) {
-            "$mainUrl/telebox-account/folder/$id"
-        } else {
-            "$mainUrl/telebox-account/file/${encode(itemId)}?pid=${encode(node.path("pid").asText("0"))}&name=${encode(displayName(node))}"
-        }
+            "$mainUrl/telebox-account/folder/$id?name=${encode(displayName(node))}" + (chain?.takeIf { it.isNotBlank() }?.let { "&chain=${encode(it)}" } ?: "")
+        } else "$mainUrl/telebox-account/file/${encode(item)}?pid=${encode(node.path("pid").asText("0"))}&name=${encode(displayName(node))}"
     }
 
     private fun parseNodeUrl(url: String): Pair<String, String>? {
@@ -463,7 +472,7 @@ class TeleboxProvider : MainAPI() {
     }
 
     private fun listDiskFile(pid: String): File? = appContext?.let { context ->
-        File(File(File(context.cacheDir, "telebox"), "lists"), "${savedEmail.hashCode()}_${pid.hashCode()}.cache")
+        File(File(File(context.cacheDir, "telebox-lists"), savedEmail.hashCode().toString()), "$pid.json")
     }
 
     private suspend fun accountListFresh(pid: String, forceRefresh: Boolean = false): List<JsonNode> {
@@ -675,10 +684,20 @@ class TeleboxProvider : MainAPI() {
 
     fun startWarmup() {
         posterWarmupScope.launch {
-            if (!hasPrivateLogin) return@launch
-            val pid = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)
-                ?.getString(TeleboxPlugin.KEY_FOLDER_ID, "0").orEmpty()
-            runCatching { homeNodesForRoot(pid) }
+            val link = savedShareUrl
+            val nodes = if (link.isNotBlank()) runCatching { publicHomeList(link) }.getOrDefault(emptyList())
+            else if (hasPrivateLogin) {
+                val pid = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)?.getString(TeleboxPlugin.KEY_FOLDER_ID, "0").orEmpty()
+                runCatching { homeNodesForRoot(pid) }.getOrDefault(emptyList())
+            } else emptyList()
+            nodes.take(48).forEach { node ->
+                posterWarmupScope.launch {
+                    runCatching {
+                        val series = isSeriesNode(node, "all", if (link.isNotBlank()) shareParts(link).first else null)
+                        MetadataManager.poster(displayName(node), TitleParser.clean(displayName(node), true).year, series, tmdbKey)
+                    }
+                }
+            }
         }
     }
 
@@ -747,88 +766,69 @@ class TeleboxProvider : MainAPI() {
     override suspend fun load(url: String): LoadResponse {
         val accountPid = accountFolderId(url)
         if (accountPid != null) {
-            val videos = mutableListOf<Triple<JsonNode, String, Int>>()
-            collectAccountVideos(accountPid, "", 0, 1, videos)
-            val episodeNumbers = mutableMapOf<Int, Int>()
-            val episodes = mutableListOf<com.lagradost.cloudstream3.Episode>()
-            val orderedVideos = videos.sortedWith(compareBy<Triple<JsonNode, String, Int>>(
-                { it.third },
-                { TitleParser.clean(it.second.substringAfterLast("/")).episode ?: Int.MAX_VALUE },
-                { naturalSortKey(it.second) }
-            ))
-            if (orderedVideos.size == 1) {
-                val (node, path, _) = orderedVideos.first()
-                val parsed = TitleParser.clean(path.substringAfterLast("/"))
-                val poster = if (postersEnabled) MetadataManager.poster(parsed.title, parsed.year, false, tmdbKey) else null
-                val plot = nodePlot(node) ?: MetadataManager.plot(parsed.title, parsed.year, false, tmdbKey)
-                return newMovieLoadResponse(parsed.title, url, TvType.Movie, accountNodeUrl(node)) {
-                    posterUrl = poster
-                    year = parsed.year
-                    this.plot = plot
+            val uri = Uri.parse(url)
+            val openedName = uri.getQueryParameter("name").orEmpty()
+            val chain = uri.getQueryParameter("chain").orEmpty().split(" / ").filter { it.isNotBlank() }
+            val seasonContext = TitleParser.parseSeason(openedName) ?: TitleParser.parsePart(openedName)
+            val workName = (chain + openedName).lastOrNull { TitleParser.parseSeason(it) == null && TitleParser.parsePart(it) == null && !Regex("^\\d{1,2}$").matches(it.trim()) } ?: openedName.ifBlank { "Telebox" }
+            val work = TitleParser.clean(workName, true)
+            val videos = collectWorkVideos(accountPid, seasonContext)
+            if (videos.isEmpty()) throw ErrorLoadingException("لا توجد ملفات فيديو داخل هذا المجلد")
+            val isSeries = videos.size > 1
+            val poster = if (postersEnabled) MetadataManager.poster(work.title, work.year, isSeries, tmdbKey) else null
+            val plot = MetadataManager.plot(work.title, work.year, isSeries, tmdbKey)
+            if (!isSeries) {
+                val node = videos.first().first
+                return newMovieLoadResponse(work.title, url, TvType.Movie, variantData(accountPid, listOf(node))) {
+                    posterUrl = cloudThumbnail(node) ?: poster; year = work.year; this.plot = nodePlot(node) ?: plot
                 }
             }
-            val workTitle = workTitleFromPath(orderedVideos.firstOrNull()?.second.orEmpty())
-            val workParsed = TitleParser.clean(workTitle)
-            val workPoster = if (postersEnabled) MetadataManager.poster(workTitle, workParsed.year, true, tmdbKey) else null
-            for ((node, path, season) in orderedVideos) {
-                val parsed = TitleParser.clean(path.substringAfterLast("/"))
-                val thumbnail = cloudThumbnail(node)
-                val duration = cloudDurationSeconds(node)
-                val episodeNumber = (episodeNumbers[season] ?: 0) + 1
-                episodeNumbers[season] = episodeNumber
-                episodes += newEpisode(accountNodeUrl(node), {
+            val episodes = videos.sortedWith(compareBy<Pair<JsonNode, Int>>({ it.second }, { TitleParser.clean(displayName(it.first), false).episode ?: Int.MAX_VALUE }, { naturalSortKey(displayName(it.first)) })).map { (node, season) ->
+                val parsed = TitleParser.clean(displayName(node), false)
+                newEpisode(accountNodeUrl(node), {
                     name = parsed.label
-                    posterUrl = thumbnail ?: workPoster
-                    runTime = duration
+                    posterUrl = cloudThumbnail(node) ?: poster
+                    runTime = cloudDurationSeconds(node)
                     this.season = parsed.season ?: season
-                    this.episode = parsed.episode ?: episodeNumber
+                    this.episode = parsed.episode ?: 1
                 }, false)
             }
-            return newTvSeriesLoadResponse(
-                workTitle, url, TvType.TvSeries,
-                episodes
-            )
-        }
-        val (token, pid) = parseNodeUrl(url)
-            ?: return newMovieLoadResponse("Linkbox file", url, TvType.Movie, url)
-        val videos = mutableListOf<Pair<JsonNode, String>>()
-        collectVideos(token, pid, "", 0, videos)
-        val episodes = mutableListOf<com.lagradost.cloudstream3.Episode>()
-        val orderedVideos = videos.sortedWith(compareBy<Pair<JsonNode, String>>(
-            { TitleParser.clean(it.second.substringAfterLast("/")).season ?: 1 },
-            { TitleParser.clean(it.second.substringAfterLast("/")).episode ?: Int.MAX_VALUE },
-            { naturalSortKey(it.second) }
-        ))
-        if (orderedVideos.size == 1) {
-            val (node, path) = orderedVideos.first()
-            val parsed = TitleParser.clean(path.substringAfterLast("/"))
-            val poster = if (postersEnabled) MetadataManager.poster(parsed.title, parsed.year, false, tmdbKey) else null
-            val plot = MetadataManager.plot(parsed.title, parsed.year, false, tmdbKey)
-            return newMovieLoadResponse(parsed.title, url, TvType.Movie, nodeUrl(token, node)) {
-                posterUrl = poster
-                year = parsed.year
-                this.plot = plot
+            return newTvSeriesLoadResponse(work.title, url, TvType.TvSeries, episodes) {
+                posterUrl = poster; year = work.year; this.plot = plot
             }
         }
-        val workTitle = workTitleFromPath(orderedVideos.firstOrNull()?.second.orEmpty())
-        val workParsed = TitleParser.clean(workTitle)
-        val workPoster = if (postersEnabled) MetadataManager.poster(workTitle, workParsed.year, true, tmdbKey) else null
-        for ((node, path) in orderedVideos) {
-            val parsed = TitleParser.clean(path.substringAfterLast("/"))
-            val thumbnail = cloudThumbnail(node)
-            val duration = cloudDurationSeconds(node)
-            episodes += newEpisode(nodeUrl(token, node), {
-                name = parsed.label
-                posterUrl = thumbnail ?: workPoster
-                runTime = duration
-            }, false)
+        val (token, pid) = parseNodeUrl(url) ?: return newMovieLoadResponse("Linkbox file", url, TvType.Movie, url)
+        val videos = mutableListOf<Pair<JsonNode, String>>()
+        collectVideos(token, pid, "", 0, videos)
+        val ordered = videos.sortedWith(compareBy<Pair<JsonNode, String>>({ TitleParser.clean(it.second.substringAfterLast("/"), false).season ?: 1 }, { TitleParser.clean(it.second.substringAfterLast("/"), false).episode ?: Int.MAX_VALUE }, { naturalSortKey(it.second) }))
+        if (ordered.size == 1) {
+            val (node, path) = ordered.first(); val parsed = TitleParser.clean(path.substringAfterLast("/"), false)
+            val poster = if (postersEnabled) MetadataManager.poster(parsed.title, parsed.year, false, tmdbKey) else null
+            val plot = MetadataManager.plot(parsed.title, parsed.year, false, tmdbKey)
+            return newMovieLoadResponse(parsed.title, url, TvType.Movie, nodeUrl(token, node)) { posterUrl = cloudThumbnail(node) ?: poster; year = parsed.year; this.plot = plot }
         }
-        return newTvSeriesLoadResponse(
-            name = workTitle,
-            url = url,
-            type = TvType.TvSeries,
-            episodes = episodes
-        )
+        val workTitle = workTitleFromPath(ordered.firstOrNull()?.second.orEmpty()); val work = TitleParser.clean(workTitle, true)
+        val poster = if (postersEnabled) MetadataManager.poster(work.title, work.year, true, tmdbKey) else null
+        val plot = MetadataManager.plot(work.title, work.year, true, tmdbKey)
+        val episodes = ordered.map { (node, path) -> val parsed = TitleParser.clean(path.substringAfterLast("/"), false); newEpisode(nodeUrl(token, node), { name = parsed.label; posterUrl = cloudThumbnail(node) ?: poster; runTime = cloudDurationSeconds(node); this.season = parsed.season ?: 1; this.episode = parsed.episode ?: 1 }, false) }
+        return newTvSeriesLoadResponse(work.title, url, TvType.TvSeries, episodes) { posterUrl = poster; year = work.year; this.plot = plot }
+    }
+
+    private suspend fun collectWorkVideos(pid: String, seasonContext: Int?, depth: Int = 0): List<Pair<JsonNode, Int>> {
+        if (depth > 12) return emptyList()
+        val nodes = accountList(pid)
+        val out = mutableListOf<Pair<JsonNode, Int>>()
+        nodes.filter { isVideoFile(it) }.forEach { out += it to (seasonContext ?: 1) }
+        nodes.filter { isDirectory(it) }.forEach { folder ->
+            val childSeason = TitleParser.parseSeason(displayName(folder)) ?: TitleParser.parsePart(displayName(folder)) ?: seasonContext ?: 1
+            out += collectWorkVideos(folder.path("id").asText(), childSeason, depth + 1)
+        }
+        return out
+    }
+
+    private fun variantData(pid: String, members: List<JsonNode>): String {
+        val root = mapper.createObjectNode(); root.put("pid", pid); val ids = root.putArray("ids"); members.forEach { ids.add(itemId(it)) }
+        return android.util.Base64.encodeToString(mapper.writeValueAsBytes(root), android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
     }
 
     private suspend fun collectAccountVideos(
@@ -891,6 +891,21 @@ class TeleboxProvider : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
+        val decoded = runCatching { mapper.readTree(android.util.Base64.decode(data, android.util.Base64.URL_SAFE)) }.getOrNull()
+        if (decoded != null && decoded.has("ids")) {
+            val pid = decoded.path("pid").asText()
+            val list = accountList(pid, forceRefresh = true)
+            decoded.path("ids").elements().forEach { idNode ->
+                val node = list.firstOrNull { itemId(it) == idNode.asText() } ?: return@forEach
+                val u = withFilename(directUrl(node) ?: return@forEach, displayName(node))
+                val q = TitleParser.clean(displayName(node), false).quality
+                callback(newExtractorLink(source = name, name = "Linkbox ${q ?: 0}p", url = u, type = ExtractorLinkType.VIDEO) {
+                    referer = mainUrl; headers = mapOf("User-Agent" to BROWSER_UA)
+                    quality = when (q) { 1080 -> Qualities.P1080.value; 720 -> Qualities.P720.value; 480 -> Qualities.P480.value; else -> Qualities.Unknown.value }
+                })
+            }
+            return true
+        }
         val direct = when {
             embeddedUrl(data)?.let { it.startsWith("http://") || it.startsWith("https://") } == true -> embeddedUrl(data)
             fileItemId(data) != null -> {
