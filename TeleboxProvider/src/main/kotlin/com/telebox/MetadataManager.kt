@@ -9,6 +9,7 @@ import okhttp3.Request
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.io.File
 import kotlin.math.abs
 
 object MetadataManager {
@@ -17,27 +18,61 @@ object MetadataManager {
     private const val PLACEHOLDER = "https://www.linkbox.to/favicon.ico"
     private val mapper = jacksonObjectMapper()
     private val client = OkHttpClient.Builder()
-        .connectTimeout(2, TimeUnit.SECONDS)
-        .readTimeout(2, TimeUnit.SECONDS)
-        .callTimeout(2, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(4, TimeUnit.SECONDS)
         .build()
     private val semaphore = Semaphore(4)
     private data class Cached(val expiresAt: Long, val value: String?)
     private val cache = ConcurrentHashMap<String, Cached>()
 
+    suspend fun cachedPoster(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? {
+        val parsed = TitleParser.clean(title)
+        val key = cacheKey(parsed.title, year ?: parsed.year, isSeries)
+        val cached = cache[key]?.takeIf { it.expiresAt > System.currentTimeMillis() } ?: return null
+        return cached.value
+    }
+
     suspend fun poster(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? {
         val parsed = TitleParser.clean(title)
         val normalized = TitleParser.normalized(parsed.title)
         val effectiveYear = year ?: parsed.year
-        val key = "$normalized:${effectiveYear ?: 0}:${if (isSeries) "series" else "movie"}"
+        val key = cacheKey(normalized, effectiveYear, isSeries)
         val now = System.currentTimeMillis()
         cache[key]?.takeIf { it.expiresAt > now }?.let { return it.value ?: PLACEHOLDER }
+        readDisk(key, now)?.let { disk ->
+            cache[key] = Cached(disk.first, disk.second)
+            return disk.second ?: PLACEHOLDER
+        }
         val result = semaphore.withPermit {
             findPoster(parsed.title, effectiveYear, isSeries, tmdbKey)
         }
         cache[key] = Cached(now + if (result == null) NEGATIVE_TTL else POSITIVE_TTL, result)
+        writeDisk(key, now + if (result == null) NEGATIVE_TTL else POSITIVE_TTL, result)
         return result ?: PLACEHOLDER
     }
+
+    private fun diskFile(key: String): File? = TeleboxProvider.appContext?.let {
+        File(File(File(it.cacheDir, "telebox"), "posters"), "${key.hashCode()}.cache")
+    }
+
+    private fun readDisk(key: String, now: Long): Pair<Long, String?>? = runCatching {
+        val file = diskFile(key) ?: return null
+        if (!file.exists()) return null
+        val lines = file.readLines()
+        val expires = lines.firstOrNull()?.toLongOrNull() ?: return null
+        if (expires <= now) return null
+        expires to lines.drop(1).joinToString("\n").takeUnless { it == "__NULL__" }
+    }.getOrNull()
+
+    private fun writeDisk(key: String, expires: Long, value: String?) = runCatching {
+        val file = diskFile(key) ?: return@runCatching Unit
+        file.parentFile?.mkdirs()
+        file.writeText("$expires\n${value ?: "__NULL__"}")
+    }
+
+    private fun cacheKey(title: String, year: Int?, isSeries: Boolean): String =
+        "${TitleParser.normalized(title)}:${year ?: 0}:${if (isSeries) "series" else "movie"}"
 
     private fun findPoster(title: String, year: Int?, isSeries: Boolean, tmdbKey: String): String? {
         if (isSeries) {
@@ -53,7 +88,7 @@ object MetadataManager {
     private fun findTvMaze(title: String, year: Int?): String? {
         val root = runCatching { get("https://api.tvmaze.com/search/shows?q=${encode(title)}") }.getOrNull()
             ?: return null
-        return root.path("results").asSequence()
+        return root.asSequence()
             .mapNotNull { item ->
                 val show = item.path("show")
                 val candidate = show.path("name").asText("")
@@ -102,20 +137,32 @@ object MetadataManager {
         val a = left.split(" ").filter { it.isNotBlank() }.toSet()
         val b = right.split(" ").filter { it.isNotBlank() }.toSet()
         val jaccard = if (a.isEmpty() && b.isEmpty()) 1.0 else a.intersect(b).size.toDouble() / a.union(b).size
-        val charRatio = sequenceSimilarity(left, right)
-        if (maxOf(jaccard, charRatio) < 0.8) return false
+        val charRatio = levenshteinSimilarity(left, right)
+        val exactTokens = a == b
+        val containment = (a.containsAll(b) || b.containsAll(a)) &&
+            (requestedYear == null || candidateYear == null || abs(candidateYear - requestedYear) <= 1)
+        if (!exactTokens && jaccard < 0.6 && charRatio < 0.85 && !containment) return false
+        if (jaccard < 0.5) return false
         return requestedYear == null || candidateYear == null || abs(candidateYear - requestedYear) <= 1
     }
 
-    private fun sequenceSimilarity(a: String, b: String): Double {
+    private fun levenshteinSimilarity(a: String, b: String): Double {
         if (a == b) return 1.0
-        val longest = if (a.length >= b.length) a else b
-        val shortest = if (a.length >= b.length) b else a
-        if (longest.isBlank()) return 0.0
-        return longest.windowed(shortest.length.coerceAtLeast(1), 1)
-            .maxOfOrNull { window ->
-                window.zip(shortest).count { it.first == it.second }.toDouble() / shortest.length
-            } ?: 0.0
+        if (a.isBlank() || b.isBlank()) return 0.0
+        var previous = IntArray(b.length + 1) { it }
+        for (i in a.indices) {
+            val current = IntArray(b.length + 1)
+            current[0] = i + 1
+            for (j in b.indices) {
+                current[j + 1] = minOf(
+                    current[j] + 1,
+                    previous[j + 1] + 1,
+                    previous[j] + if (a[i] == b[j]) 0 else 1
+                )
+            }
+            previous = current
+        }
+        return 1.0 - previous[b.length].toDouble() / maxOf(a.length, b.length)
     }
 
     private fun get(url: String): JsonNode? = client.newCall(

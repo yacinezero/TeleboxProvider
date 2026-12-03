@@ -1,4 +1,4 @@
-version = 40
+version = 41
 
 cloudstream {
     description = "Experimental v7.4: folder-first titles, optional metadata posters, and rclone-style Linkbox login"

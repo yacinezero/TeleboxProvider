@@ -9,7 +9,9 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class TeleboxPlugin : Plugin() {
     override fun load(context: Context) {
         TeleboxProvider.appContext = context.applicationContext
-        registerMainAPI(TeleboxProvider())
+        val provider = TeleboxProvider()
+        registerMainAPI(provider)
+        provider.startWarmup()
         openSettings = { settingsContext ->
             (settingsContext as? AppCompatActivity)?.let { activity ->
                 if (activity.supportFragmentManager.findFragmentByTag("telebox_settings") == null) {

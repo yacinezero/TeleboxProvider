@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.6/TeleboxProvider-v7.6.cs3",
+    "status": 1,
+    "version": 41,
+    "name": "Telebox / Linkbox (v7.6 test)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.6: context priority, correct TVmaze search, background poster warmup, disk poster cache, typed load, seasons from folder names, and bounded account pagination. CDN playback unchanged.",
+    "fileSize": 75341,
+    "sha256": "72d6e39530ff0447597a5ead3423953177ef3ef533a465e530bcef915188bcb0",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
