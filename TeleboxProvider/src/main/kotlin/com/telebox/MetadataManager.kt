@@ -15,7 +15,6 @@ import kotlin.math.abs
 object MetadataManager {
     private const val POSITIVE_TTL = 30L * 24 * 60 * 60 * 1000
     private const val NEGATIVE_TTL = 24L * 60 * 60 * 1000
-    private const val PLACEHOLDER = "https://www.linkbox.to/favicon.ico"
     private val mapper = jacksonObjectMapper()
     private val client = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
@@ -29,8 +28,13 @@ object MetadataManager {
     suspend fun cachedPoster(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? {
         val parsed = TitleParser.clean(title)
         val key = cacheKey(parsed.title, year ?: parsed.year, isSeries)
-        val cached = cache[key]?.takeIf { it.expiresAt > System.currentTimeMillis() } ?: return null
-        return cached.value
+        val now = System.currentTimeMillis()
+        cache[key]?.takeIf { it.expiresAt > now }?.let { return it.value }
+        readDisk(key, now)?.let { disk ->
+            cache[key] = Cached(disk.first, disk.second)
+            return disk.second
+        }
+        return null
     }
 
     suspend fun poster(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? {
@@ -39,17 +43,17 @@ object MetadataManager {
         val effectiveYear = year ?: parsed.year
         val key = cacheKey(normalized, effectiveYear, isSeries)
         val now = System.currentTimeMillis()
-        cache[key]?.takeIf { it.expiresAt > now }?.let { return it.value ?: PLACEHOLDER }
+        cache[key]?.takeIf { it.expiresAt > now }?.let { return it.value }
         readDisk(key, now)?.let { disk ->
             cache[key] = Cached(disk.first, disk.second)
-            return disk.second ?: PLACEHOLDER
+            return disk.second
         }
         val result = semaphore.withPermit {
             findPoster(parsed.title, effectiveYear, isSeries, tmdbKey)
         }
         cache[key] = Cached(now + if (result == null) NEGATIVE_TTL else POSITIVE_TTL, result)
         writeDisk(key, now + if (result == null) NEGATIVE_TTL else POSITIVE_TTL, result)
-        return result ?: PLACEHOLDER
+        return result
     }
 
     private fun diskFile(key: String): File? = TeleboxProvider.appContext?.let {
@@ -82,13 +86,50 @@ object MetadataManager {
             findImdb(title, year, series = false)?.let { return it }
         }
         if (tmdbKey.isNotBlank()) findTmdb(title, year, isSeries, tmdbKey)?.let { return it }
+        findWikipedia(title, year)?.let { return it }
+        return null
+    }
+
+    suspend fun posterAndCache(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = "") =
+        poster(title, year, isSeries, tmdbKey)
+
+    private fun findWikipedia(title: String, year: Int?): String? {
+        val root = runCatching { get("https://en.wikipedia.org/api/rest_v1/page/summary/${encode(title)}") }.getOrNull()
+            ?: return null
+        val candidate = root.path("title").asText("")
+        if (!accepted(candidate, title, year, year)) return null
+        return root.path("originalimage").path("source").asText("").takeIf { it.startsWith("http") }
+    }
+
+    suspend fun plot(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? {
+        if (isSeries) {
+            runCatching { get("https://api.tvmaze.com/search/shows?q=${encode(title)}") }
+                .getOrNull()?.asSequence()?.mapNotNull { item ->
+                    val show = item.path("show")
+                    if (accepted(show.path("name").asText(""), title,
+                            show.path("premiered").asText("").take(4).toIntOrNull(), year))
+                        show.path("summary").asText("").replace(Regex("<[^>]*>"), "").trim().takeIf { it.isNotBlank() }
+                    else null
+                }?.firstOrNull()?.let { return it }
+        }
+        val wiki = runCatching { get("https://en.wikipedia.org/api/rest_v1/page/summary/${encode(title)}") }.getOrNull()
+        if (wiki != null && accepted(wiki.path("title").asText(""), title, year, year))
+            wiki.path("extract").asText("").takeIf { it.isNotBlank() }?.let { return it }
+        if (tmdbKey.isNotBlank()) {
+            val kind = if (isSeries) "tv" else "movie"
+            val root = runCatching { get("https://api.themoviedb.org/3/search/$kind?api_key=${encode(tmdbKey)}&query=${encode(title)}&language=en") }.getOrNull()
+            root?.path("results")?.asSequence()?.mapNotNull { item ->
+                val candidate = item.path("title").asText(item.path("name").asText(""))
+                if (accepted(candidate, title, null, year)) item.path("overview").asText("").takeIf { it.isNotBlank() } else null
+            }?.firstOrNull()?.let { return it }
+        }
         return null
     }
 
     private fun findTvMaze(title: String, year: Int?): String? {
         val root = runCatching { get("https://api.tvmaze.com/search/shows?q=${encode(title)}") }.getOrNull()
             ?: return null
-        return root.asSequence()
+        return root.elements().asSequence()
             .mapNotNull { item ->
                 val show = item.path("show")
                 val candidate = show.path("name").asText("")

@@ -39,6 +39,7 @@ import okhttp3.Request
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.io.File
 
 /**
  * Linkbox public-share provider.
@@ -106,7 +107,7 @@ class TeleboxProvider : MainAPI() {
 
     private suspend fun posterFor(node: JsonNode, isSeries: Boolean = true): String? {
         if (!postersEnabled) return null
-        return MetadataManager.poster(displayName(node), TitleParser.clean(displayName(node)).year, isSeries, tmdbKey)
+        return MetadataManager.posterAndCache(displayName(node), TitleParser.clean(displayName(node)).year, isSeries, tmdbKey)
     }
 
     private fun randomRowsEnabled(): Boolean = appContext
@@ -428,15 +429,19 @@ class TeleboxProvider : MainAPI() {
         return System.currentTimeMillis() - fetchedAt >= 60_000L
     }
 
+    private fun listDiskFile(pid: String): File? = appContext?.let { context ->
+        File(File(File(context.cacheDir, "telebox"), "lists"), "${savedEmail.hashCode()}_${pid.hashCode()}.cache")
+    }
+
     private suspend fun accountListFresh(pid: String, forceRefresh: Boolean = false): List<JsonNode> {
         val context = appContext ?: throw ErrorLoadingException("CloudStream Context غير متاح")
         val cacheKey = "$savedEmail:$pid"
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
             accountListCache[cacheKey]?.takeIf { it.expiresAt > now }?.let { return it.items }
-            val prefs = context.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)
-            val diskTime = prefs.getLong("telebox:list:$cacheKey:time", 0L)
-            val diskRaw = prefs.getString("telebox:list:$cacheKey:data", null)
+            val diskLines = runCatching { listDiskFile(pid)?.takeIf { it.exists() }?.readLines() }.getOrNull()
+            val diskTime = diskLines?.firstOrNull()?.toLongOrNull() ?: 0L
+            val diskRaw = diskLines?.drop(1)?.joinToString("\n")
             if (diskRaw != null && now - diskTime < 5 * 60 * 1000L) {
                 val diskItems = runCatching { mapper.readTree(diskRaw).toList() }.getOrDefault(emptyList())
                 if (diskItems.isNotEmpty()) {
@@ -477,10 +482,10 @@ class TeleboxProvider : MainAPI() {
         val immutable = result.toList()
         accountListCache[cacheKey] = CachedList(System.currentTimeMillis() + 5 * 60 * 1000L, immutable)
         runCatching {
-            context.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE).edit()
-                .putLong("telebox:list:$cacheKey:time", System.currentTimeMillis())
-                .putString("telebox:list:$cacheKey:data", mapper.writeValueAsString(immutable))
-                .apply()
+            listDiskFile(pid)?.let { file ->
+                file.parentFile?.mkdirs()
+                file.writeText("${System.currentTimeMillis()}\n${mapper.writeValueAsString(immutable)}")
+            }
         }
         return immutable
     }
@@ -703,31 +708,32 @@ class TeleboxProvider : MainAPI() {
                 val (node, path, _) = orderedVideos.first()
                 val parsed = TitleParser.clean(path.substringAfterLast("/"))
                 val poster = if (postersEnabled) MetadataManager.poster(parsed.title, parsed.year, false, tmdbKey) else null
+                val plot = MetadataManager.plot(parsed.title, parsed.year, false, tmdbKey)
                 return newMovieLoadResponse(parsed.title, url, TvType.Movie, accountNodeUrl(node)) {
                     posterUrl = poster
                     year = parsed.year
+                    this.plot = plot
                 }
             }
+            val workTitle = workTitleFromPath(orderedVideos.firstOrNull()?.second.orEmpty())
+            val workParsed = TitleParser.clean(workTitle)
+            val workPoster = if (postersEnabled) MetadataManager.poster(workTitle, workParsed.year, true, tmdbKey) else null
             for ((node, path, season) in orderedVideos) {
                 val parsed = TitleParser.clean(path.substringAfterLast("/"))
-                val workTitle = workTitleFromPath(path)
-                val poster = if (postersEnabled && workTitle.isNotBlank()) {
-                    MetadataManager.poster(workTitle, TitleParser.clean(workTitle).year, true, tmdbKey)
-                } else null
                 val thumbnail = cloudThumbnail(node)
                 val duration = cloudDurationSeconds(node)
                 val episodeNumber = (episodeNumbers[season] ?: 0) + 1
                 episodeNumbers[season] = episodeNumber
                 episodes += newEpisode(accountNodeUrl(node), {
                     name = parsed.label
-                    posterUrl = thumbnail ?: poster
+                    posterUrl = thumbnail ?: workPoster
                     runTime = duration
                     this.season = parsed.season ?: season
                     this.episode = parsed.episode ?: episodeNumber
                 }, false)
             }
             return newTvSeriesLoadResponse(
-                workTitleFromPath(orderedVideos.firstOrNull()?.second.orEmpty()), url, TvType.TvSeries,
+                workTitle, url, TvType.TvSeries,
                 episodes
             )
         }
@@ -745,27 +751,28 @@ class TeleboxProvider : MainAPI() {
             val (node, path) = orderedVideos.first()
             val parsed = TitleParser.clean(path.substringAfterLast("/"))
             val poster = if (postersEnabled) MetadataManager.poster(parsed.title, parsed.year, false, tmdbKey) else null
+            val plot = MetadataManager.plot(parsed.title, parsed.year, false, tmdbKey)
             return newMovieLoadResponse(parsed.title, url, TvType.Movie, nodeUrl(token, node)) {
                 posterUrl = poster
                 year = parsed.year
+                this.plot = plot
             }
         }
+        val workTitle = workTitleFromPath(orderedVideos.firstOrNull()?.second.orEmpty())
+        val workParsed = TitleParser.clean(workTitle)
+        val workPoster = if (postersEnabled) MetadataManager.poster(workTitle, workParsed.year, true, tmdbKey) else null
         for ((node, path) in orderedVideos) {
-            val workTitle = workTitleFromPath(path)
             val parsed = TitleParser.clean(path.substringAfterLast("/"))
-            val poster = if (postersEnabled && workTitle.isNotBlank()) {
-                MetadataManager.poster(workTitle, TitleParser.clean(workTitle).year, true, tmdbKey)
-            } else null
             val thumbnail = cloudThumbnail(node)
             val duration = cloudDurationSeconds(node)
             episodes += newEpisode(nodeUrl(token, node), {
                 name = parsed.label
-                posterUrl = thumbnail ?: poster
+                posterUrl = thumbnail ?: workPoster
                 runTime = duration
             }, false)
         }
         return newTvSeriesLoadResponse(
-            name = workTitleFromPath(orderedVideos.firstOrNull()?.second.orEmpty()),
+            name = workTitle,
             url = url,
             type = TvType.TvSeries,
             episodes = episodes

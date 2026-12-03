@@ -10,13 +10,17 @@ object TitleParser {
         val label: String = title
     )
 
-    fun clean(raw: String): ParsedTitle {
+    fun clean(raw: String, context: String = "auto"): ParsedTitle {
         val original = raw.trim()
+            .replace(Regex("(?i)\\s*[-–:]?\\s*(movie|series|film|فيلم|مسلسل)\\s*$"), "")
+            .trim()
+        val isFile = context == "file" || original.substringAfterLast('.', "").lowercase() in
+            setOf("mp4", "mkv", "webm", "mov", "m4v", "avi", "ts")
         val normalized = normalizeArabic(original)
         val seasonEpisode = Regex("(?i)\\bS(\\d{1,2})\\s*E(\\d{1,3})\\b").find(original)
         val arabicSeason = Regex("(?i)(?:الموسم|موسم)\\s*([^\\s._-]+(?:\\s+عشر)?(?:ة)?)").find(normalized)
         val englishSeason = Regex("(?i)(?:season|s)\\s*(\\d{1,2})\\b").find(original)
-        val numericSeason = Regex("^(\\d{1,2})$").find(original.substringBeforeLast('.'))
+        val numericSeason = if (!isFile) Regex("^(\\d{1,2})$").find(original.substringBeforeLast('.')) else null
         val season = seasonEpisode?.groupValues?.get(1)?.toIntOrNull()
             ?: englishSeason?.groupValues?.get(1)?.toIntOrNull()
             ?: arabicSeason?.groupValues?.get(1)?.let(::ordinal)
@@ -51,7 +55,7 @@ object TitleParser {
         if (value.isBlank()) value = original.substringBeforeLast('.').trim().ifBlank { original }
         val label = when {
             finalSeason != null && episode != null -> "S${finalSeason.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}"
-            episode != null -> "Episode ${episode.toString().padStart(2, '0')}"
+            episode != null -> "الحلقة ${episode.toString().padStart(2, '0')}"
             part != null -> "Part $part"
             else -> original
         }
