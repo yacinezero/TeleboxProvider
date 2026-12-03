@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.9/TeleboxProvider-v7.9.cs3",
+    "status": 1,
+    "version": 44,
+    "name": "Telebox / Linkbox (v7.9)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.9: unified disk metadata cache with TVmaze/Wikipedia/TMDB plot and poster fallbacks; poster single-flight with 2.5-second wait and background warmup; explicit folder/file title parsing with Arabic seasons, parts, numeric episodes, and quality labels; structural parent-chain loading; multi-quality account playback data; expanded disk list cache; CDN fallback path retained.",
+    "fileSize": 90369,
+    "sha256": "495fdc5c770273d11fe811c18abf89d4f4e89b60bd882ec7a299c0fcf3f3592e",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
