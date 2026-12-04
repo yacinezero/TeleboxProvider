@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.15/TeleboxProvider-v7.15.cs3",
+    "status": 1,
+    "version": 50,
+    "name": "Telebox / Linkbox (v7.15)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.15: fixes the root gray-card regression by separating poster-cache completeness from plot-cache completeness and retrying missing posters while preserving existing plots.",
+    "fileSize": 99155,
+    "sha256": "0bc7109bd328c6c56b7aad4a30f817fcdaa366c42a8d8d374147a1b31cf25a8d",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]

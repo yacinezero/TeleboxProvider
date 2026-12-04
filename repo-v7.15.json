@@ -1,0 +1,9 @@
+{
+  "name": "Telebox / Linkbox v7.15",
+  "description": "v7.15 fixes the root gray-card regression caused by partial metadata cache entries. v7.14, v7.13, v7.12, v7.11, and stable v7.3 remain available for rollback.",
+  "iconUrl": "https://www.linkbox.to/favicon.ico",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/feature/v7.4-improvements/plugins-v7.15.json"
+  ]
+}
