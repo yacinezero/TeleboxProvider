@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.13/TeleboxProvider-v7.13.cs3",
+    "status": 1,
+    "version": 48,
+    "name": "Telebox / Linkbox (v7.13)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.13: short negative metadata-error cache, trusted Wikipedia search for film pages, Arabic Wikipedia search/langlinks priority, clean card names, year-aware poster cache, and staged root-only poster warmup.",
+    "fileSize": 98519,
+    "sha256": "72c762f7fc62fd7683e845ed5556856c6c77a7a55f0abf3d9d0943cd5710859b",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
