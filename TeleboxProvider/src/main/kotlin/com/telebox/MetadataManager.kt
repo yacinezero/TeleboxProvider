@@ -74,24 +74,41 @@ object MetadataManager {
     }
 
     suspend fun poster(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? =
-        entry(title, year, isSeries, tmdbKey).poster
+        entry(title, year, isSeries, tmdbKey, requirePoster = true).poster
 
     suspend fun posterAndCache(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? =
         poster(title, year, isSeries, tmdbKey)
 
     suspend fun plot(title: String, year: Int?, isSeries: Boolean, tmdbKey: String = ""): String? =
-        entry(title, year, isSeries, tmdbKey).plot
+        entry(title, year, isSeries, tmdbKey, requirePlot = true).plot
 
-    private suspend fun entry(title: String, year: Int?, isSeries: Boolean, tmdbKey: String): Entry {
+    private suspend fun entry(
+        title: String,
+        year: Int?,
+        isSeries: Boolean,
+        tmdbKey: String,
+        requirePoster: Boolean = false,
+        requirePlot: Boolean = false
+    ): Entry {
         val p = TitleParser.clean(title, isFolder = true)
         val y = year ?: p.year
         val cacheKey = key(p.title, y, isSeries)
         val now = System.currentTimeMillis()
-        mem[cacheKey]?.takeIf { it.exp > now }?.let { return it }
+        mem[cacheKey]?.takeIf { it.exp > now }?.let { cached ->
+            val posterReady = !requirePoster || cached.poster != null
+            val plotReady = !requirePlot || cached.plot != null
+            if (posterReady && plotReady) return cached
+        }
         val fetched = sem.withPermit { fetch(p.title, y, isSeries, tmdbKey) }
-        val ttl = if (fetched.poster != null || fetched.plot != null) POS
+        val previous = mem[cacheKey]
+        val merged = Entry(
+            now,
+            fetched.poster ?: previous?.poster,
+            fetched.plot ?: previous?.plot
+        )
+        val ttl = if (merged.poster != null || merged.plot != null) POS
         else if (fetched.hadError) NEG_ERROR else NEG_NOMATCH
-        return Entry(now + ttl, fetched.poster, fetched.plot).also {
+        return merged.copy(exp = now + ttl).also {
             mem[cacheKey] = it
             save()
         }
