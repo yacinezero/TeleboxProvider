@@ -272,11 +272,12 @@ class TeleboxProvider : MainAPI() {
         val selected = nodes.filter { category == "all" || publicToken != null || homeCategoryCache[homeNodeKey(it)] == category }
         val ordered = (if (randomRowsEnabled()) selected.shuffled() else selected.sortedByDescending { nodeDate(it) }).drop(page.coerceAtLeast(0) * 48).take(48)
         ordered.map { node -> async {
-            val title = displayName(node)
+            val title = cleanName(node)
             val series = isSeriesNode(node, category, publicToken)
             val year = TitleParser.clean(title, true).year
-            val poster = cloudThumbnail(node) ?: MetadataManager.cachedPoster(title, series)
-                ?: withTimeoutOrNull(3500L) { posterDeferred(title, year, series).await() }
+            val poster = cloudThumbnail(node)
+                ?: MetadataManager.cachedPoster(title, year, series, tmdbKey)
+                ?: withTimeoutOrNull(4000L) { posterDeferred(title, year, series).await() }
             val url = publicToken?.let { nodeUrl(it, node) } ?: accountNodeUrl(node, homeChainCache[homeNodeKey(node)])
             newMovieSearchResponse(title, url, TvType.Movie) { posterUrl = poster }
         } }.awaitAll()
@@ -566,6 +567,9 @@ class TeleboxProvider : MainAPI() {
     private fun displayName(node: JsonNode): String =
         node.path("name").asText(node.path("fileName").asText("Unnamed file"))
 
+    private fun cleanName(node: JsonNode): String =
+        TitleParser.clean(displayName(node), isFolder = isDirectory(node)).title.ifBlank { displayName(node) }
+
     private fun directUrl(node: JsonNode): String? =
         listOf("url", "downloadUrl", "dlink", "download_url").asSequence()
             .map { node.path(it).asText("") }
@@ -699,21 +703,15 @@ class TeleboxProvider : MainAPI() {
         val link = savedShareUrl
         val token = if (link.isNotBlank()) runCatching { shareParts(link).first }.getOrNull() else null
         val pid = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)?.getString(TeleboxPlugin.KEY_FOLDER_ID, "0").orEmpty()
-        listOf("all", "movies", "series", "anime", "cartoon").forEach { category ->
-            val nodes = runCatching {
-                if (link.isNotBlank()) {
-                    val (shareToken, rootPid) = shareParts(link)
-                    if (category == "all") publicHomeList(link) else collectPublicHomeNodes(shareToken, rootPid, category)
-                } else if (hasPrivateLogin) {
-                    if (category == "all") homeNodesForRoot(pid) else homeNodesForCategory(pid, category)
-                } else emptyList()
-            }.getOrDefault(emptyList())
-            nodes.take(48).forEach { node ->
-                runCatching {
-                    val series = isSeriesNode(node, category, token)
-                    MetadataManager.poster(displayName(node), TitleParser.clean(displayName(node), true).year, series, tmdbKey)
-                }
-            }
+        val nodes = runCatching {
+            if (link.isNotBlank()) publicHomeList(link)
+            else if (hasPrivateLogin) homeNodesForRoot(pid)
+            else emptyList()
+        }.getOrDefault(emptyList())
+        nodes.take(24).forEach { node ->
+            val title = cleanName(node)
+            val series = runCatching { isSeriesNode(node, "all", token) }.getOrDefault(false)
+            posterDeferred(title, TitleParser.clean(title, true).year, series)
         }
     }
 
@@ -748,7 +746,7 @@ class TeleboxProvider : MainAPI() {
             val (token, _) = shareParts(link)
             return nodes.map { node ->
                 val poster = posterFor(node, isSeries = isDirectory(node))
-                newMovieSearchResponse(displayName(node), nodeUrl(token, node), TvType.Movie) { posterUrl = poster }
+                newMovieSearchResponse(cleanName(node), nodeUrl(token, node), TvType.Movie) { posterUrl = poster }
             }
         }
         if (!hasPrivateLogin) throw ErrorLoadingException("أدخل البريد والمرور للحساب الخاص أو رابطاً عاماً")
@@ -759,7 +757,7 @@ class TeleboxProvider : MainAPI() {
         val candidates = collectSearchWorks(pid)
         val ranked = candidates.asSequence()
             .map { node ->
-                val title = displayName(node)
+                val title = cleanName(node)
                 val normalized = normalizedQuery(title)
                 val score = when {
                     normalized == wanted -> 3
@@ -776,9 +774,10 @@ class TeleboxProvider : MainAPI() {
         val results = mutableListOf<SearchResponse>()
         for ((node, _) in ranked) {
             val isSeries = homeCategoryCache[homeNodeKey(node)] != "movies"
-            val poster = MetadataManager.cachedPoster(displayName(node), TitleParser.clean(displayName(node)).year, isSeries, tmdbKey)
+            val title = cleanName(node)
+            val poster = MetadataManager.cachedPoster(title, TitleParser.clean(title, true).year, isSeries, tmdbKey)
             if (poster == null) posterWarmupScope.launch { posterFor(node, isSeries) }
-            results += newMovieSearchResponse(displayName(node), accountNodeUrl(node), TvType.Movie) { posterUrl = poster }
+            results += newMovieSearchResponse(title, accountNodeUrl(node), TvType.Movie) { posterUrl = poster }
         }
         return results
     }
@@ -801,7 +800,7 @@ class TeleboxProvider : MainAPI() {
             val isSeries = groups.size > 1
             val metadataPoster = if (postersEnabled) MetadataManager.poster(work.title, work.year, isSeries, tmdbKey) else null
             val hero = metadataPoster ?: videos.firstOrNull()?.let { cloudThumbnail(it.first) }
-            val plot = MetadataManager.plot(work.title, work.year, isSeries, tmdbKey)
+            val plot = withTimeoutOrNull(6000L) { MetadataManager.plot(work.title, work.year, isSeries, tmdbKey) }
             if (!isSeries) {
                 val members = groups.values.firstOrNull().orEmpty().map { it.first }
                 val node = members.firstOrNull() ?: videos.first().first
@@ -832,13 +831,13 @@ class TeleboxProvider : MainAPI() {
         if (ordered.size == 1) {
             val (node, path) = ordered.first(); val parsed = TitleParser.clean(path.substringAfterLast("/"), false)
             val poster = if (postersEnabled) MetadataManager.poster(parsed.title, parsed.year, false, tmdbKey) else null
-            val plot = MetadataManager.plot(parsed.title, parsed.year, false, tmdbKey)
+            val plot = withTimeoutOrNull(6000L) { MetadataManager.plot(parsed.title, parsed.year, false, tmdbKey) }
             val hero = poster ?: cloudThumbnail(node)
             return newMovieLoadResponse(parsed.title, url, TvType.Movie, nodeUrl(token, node)) { posterUrl = hero; year = parsed.year; this.plot = plot }
         }
         val workTitle = workTitleFromPath(ordered.firstOrNull()?.second.orEmpty()); val work = TitleParser.clean(workTitle, true)
         val poster = if (postersEnabled) MetadataManager.poster(work.title, work.year, true, tmdbKey) else null
-        val plot = MetadataManager.plot(work.title, work.year, true, tmdbKey)
+        val plot = withTimeoutOrNull(6000L) { MetadataManager.plot(work.title, work.year, true, tmdbKey) }
         val episodes = ordered.map { (node, path) -> val parsed = TitleParser.clean(path.substringAfterLast("/"), false); newEpisode(nodeUrl(token, node), { name = parsed.label; posterUrl = cloudThumbnail(node) ?: poster; runTime = cloudDurationSeconds(node); this.season = parsed.season ?: 1; this.episode = parsed.episode ?: 1 }, false) }
         return newTvSeriesLoadResponse(work.title, url, TvType.TvSeries, episodes) { posterUrl = poster; year = work.year; this.plot = plot }
     }
