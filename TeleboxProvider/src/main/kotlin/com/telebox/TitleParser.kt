@@ -38,6 +38,11 @@ object TitleParser {
         }
         val dotted = Regex("^(\\d{1,3})\\.(\\d{1,3})$").find(work.trim())
         if (dotted != null && quality == null && !isFolder) episode = dotted.groupValues[2].toIntOrNull()
+        val trailing = Regex("(?<=\\s)(\\d{1,3})$").find(work.trim())
+        if (trailing != null && episode == null && quality == null && !isFolder) {
+            episode = trailing.value.toIntOrNull()
+            work = work.trim().removeSuffix(trailing.value).trim()
+        }
         var title = work.replace(Regex("[._]+"), " ")
             .replace(Regex("(?i)\\b(?:S\\d{1,2}\\s*E\\d{1,3}|EP(?:ISODE)?[ ._-]?\\d{1,3}|الحلقة\\s*\\d{1,3})\\b"), " ")
             .replace(Regex("(?i)\\b(?:الموسم|موسم|season|الجزء|جزء|part|cd|disc)\\s*[\\wء-ي]+\\b"), " ")

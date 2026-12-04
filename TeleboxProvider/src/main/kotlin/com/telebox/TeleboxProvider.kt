@@ -261,7 +261,7 @@ class TeleboxProvider : MainAPI() {
         }
     }
 
-    private suspend fun isSeriesNode(node: JsonNode, category: String, publicToken: String?): Boolean {
+    private suspend fun isSeriesNode(node: JsonNode, category: String, publicToken: String? = null): Boolean {
         if (category == "series" || category == "anime" || category == "cartoon") return true
         if (publicToken != null || !isDirectory(node)) return false
         val kids = runCatching { accountList(node.path("id").asText()) }.getOrDefault(emptyList())
@@ -276,7 +276,7 @@ class TeleboxProvider : MainAPI() {
             val series = isSeriesNode(node, category, publicToken)
             val year = TitleParser.clean(title, true).year
             val poster = cloudThumbnail(node) ?: MetadataManager.cachedPoster(title, series)
-                ?: withTimeoutOrNull(2500L) { posterDeferred(title, year, series).await() }
+                ?: withTimeoutOrNull(3500L) { posterDeferred(title, year, series).await() }
             val url = publicToken?.let { nodeUrl(it, node) } ?: accountNodeUrl(node, homeChainCache[homeNodeKey(node)])
             newMovieSearchResponse(title, url, TvType.Movie) { posterUrl = poster }
         } }.awaitAll()
@@ -682,23 +682,30 @@ class TeleboxProvider : MainAPI() {
 
     private fun normalizedQuery(value: String): String = TitleParser.normalized(value)
 
-    fun startWarmup() {
-        posterWarmupScope.launch {
-            val link = savedShareUrl
-            val nodes = if (link.isNotBlank()) runCatching { publicHomeList(link) }.getOrDefault(emptyList())
-            else if (hasPrivateLogin) {
-                val pid = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)?.getString(TeleboxPlugin.KEY_FOLDER_ID, "0").orEmpty()
-                runCatching { homeNodesForRoot(pid) }.getOrDefault(emptyList())
-            } else emptyList()
+    suspend fun warmPosters() {
+        val link = savedShareUrl
+        val token = if (link.isNotBlank()) runCatching { shareParts(link).first }.getOrNull() else null
+        val pid = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)?.getString(TeleboxPlugin.KEY_FOLDER_ID, "0").orEmpty()
+        listOf("all", "movies", "series", "anime", "cartoon").forEach { category ->
+            val nodes = runCatching {
+                if (link.isNotBlank()) {
+                    val (shareToken, rootPid) = shareParts(link)
+                    if (category == "all") publicHomeList(link) else collectPublicHomeNodes(shareToken, rootPid, category)
+                } else if (hasPrivateLogin) {
+                    if (category == "all") homeNodesForRoot(pid) else homeNodesForCategory(pid, category)
+                } else emptyList()
+            }.getOrDefault(emptyList())
             nodes.take(48).forEach { node ->
-                posterWarmupScope.launch {
-                    runCatching {
-                        val series = isSeriesNode(node, "all", if (link.isNotBlank()) shareParts(link).first else null)
-                        MetadataManager.poster(displayName(node), TitleParser.clean(displayName(node), true).year, series, tmdbKey)
-                    }
+                runCatching {
+                    val series = isSeriesNode(node, category, token)
+                    MetadataManager.poster(displayName(node), TitleParser.clean(displayName(node), true).year, series, tmdbKey)
                 }
             }
         }
+    }
+
+    fun startWarmup() {
+        posterWarmupScope.launch { runCatching { warmPosters() } }
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
