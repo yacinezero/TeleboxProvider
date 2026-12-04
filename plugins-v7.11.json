@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.11/TeleboxProvider-v7.11.cs3",
+    "status": 1,
+    "version": 46,
+    "name": "Telebox / Linkbox (v7.11)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.11: completed remaining plan fixes by classifying animation with anime priority, preventing unrelated sibling works from mixing inside a loaded work folder, and grouping same episode files into one episode with multiple quality links. CDN playback path retained.",
+    "fileSize": 94386,
+    "sha256": "f82979b148754d07defef45155e597e45ac1d0845705df5cf236d6044b2b2069",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
