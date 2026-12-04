@@ -1,0 +1,9 @@
+{
+  "name": "Telebox / Linkbox v7.10",
+  "description": "v7.10 test channel. v7.9, v7.8, v7.7, v40, v35, and stable v7.3 remain available for rollback.",
+  "iconUrl": "https://www.linkbox.to/favicon.ico",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/feature/v7.4-improvements/plugins-v7.10.json"
+  ]
+}

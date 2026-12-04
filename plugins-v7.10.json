@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.10/TeleboxProvider-v7.10.cs3",
+    "status": 1,
+    "version": 45,
+    "name": "Telebox / Linkbox (v7.10)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.10: added Arabic-first TMDB/Wikipedia metadata with retry fallback, fixed trailing-number episode titles such as Elfen Lied 01, increased poster wait to 3.5 seconds while retaining background single-flight fetch, and warmed all five homepage categories. Existing CDN playback path retained.",
+    "fileSize": 93480,
+    "sha256": "66e82b29a037a13dcd1f8ab4ca9057e50d1b4e6f26297523fcff5191b75621f7",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
