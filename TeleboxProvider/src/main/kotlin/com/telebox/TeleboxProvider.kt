@@ -61,8 +61,7 @@ class TeleboxProvider : MainAPI() {
         mainPage("telebox:category:all", "Linkbox files", true),
         mainPage("telebox:category:movies", "أفلام", true),
         mainPage("telebox:category:series", "مسلسلات أجنبية", true),
-        mainPage("telebox:category:anime", "أنمي", true),
-        mainPage("telebox:category:cartoon", "كرتون", true)
+        mainPage("telebox:category:anime", "أنمي", true)
     )
 
     private val mapper = jacksonObjectMapper()
@@ -275,9 +274,9 @@ class TeleboxProvider : MainAPI() {
             val title = cleanName(node)
             val series = isSeriesNode(node, category, publicToken)
             val year = TitleParser.clean(title, true).year
-            val poster = cloudThumbnail(node)
-                ?: MetadataManager.cachedPoster(title, year, series, tmdbKey)
-                ?: withTimeoutOrNull(4000L) { posterDeferred(title, year, series).await() }
+            val poster = MetadataManager.cachedPoster(title, year, series, tmdbKey)
+                ?: withTimeoutOrNull(6000L) { posterDeferred(title, year, series).await() }
+                ?: cloudThumbnail(node)
             val url = publicToken?.let { nodeUrl(it, node) } ?: accountNodeUrl(node, homeChainCache[homeNodeKey(node)])
             newMovieSearchResponse(title, url, TvType.Movie) { posterUrl = poster }
         } }.awaitAll()

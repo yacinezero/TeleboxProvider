@@ -36,11 +36,15 @@ object MetadataManager {
         runCatching {
             if (!disk!!.exists()) return@runCatching
             mapper.readTree(disk!!.readText()).fields().forEach { (k, v) ->
-                mem[k] = Entry(
+                val entry = Entry(
                     v.path("exp").asLong(),
                     v.path("p").asText("").ifBlank { null },
                     v.path("s").asText("").ifBlank { null }
                 )
+                if (entry.poster != null || entry.plot != null) {
+                    mem[k] = entry
+                    if (!k.startsWith("v713:")) mem["v713:$k"] = entry
+                }
             }
         }
     }
