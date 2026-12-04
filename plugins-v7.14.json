@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.14/TeleboxProvider-v7.14.cs3",
+    "status": 1,
+    "version": 49,
+    "name": "Telebox / Linkbox (v7.14)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.14: restores positive poster cache entries across upgrades, ignores stale negative cache entries, gives metadata posters priority, increases poster wait budget, and removes the empty cartoon home row.",
+    "fileSize": 98570,
+    "sha256": "8eff61a3b34feaecfd9b271084c8083a30d1743bd219ab1e6c95d3ea86f5b114",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]

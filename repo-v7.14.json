@@ -1,0 +1,9 @@
+{
+  "name": "Telebox / Linkbox v7.14",
+  "description": "v7.14 restores poster cache positives, removes the empty cartoon row, and keeps v7.13, v7.12, v7.11, and stable v7.3 available for rollback.",
+  "iconUrl": "https://www.linkbox.to/favicon.ico",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/feature/v7.4-improvements/plugins-v7.14.json"
+  ]
+}
