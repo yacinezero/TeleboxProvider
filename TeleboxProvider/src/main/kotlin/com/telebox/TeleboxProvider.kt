@@ -134,10 +134,10 @@ class TeleboxProvider : MainAPI() {
     private fun categoryFromName(node: JsonNode): String? {
         val text = displayName(node).lowercase()
         return when {
-            listOf("anime", "انمي", "أنمي", "ياباني", "japanese anime").any(text::contains) -> "anime"
-            listOf("cartoon", "cartoons", "رسوم", "كرتون", "kids", "children", "animated").any(text::contains) -> "cartoon"
-            listOf("series", "مسلسل", "مسلسلات", "show", "tv shows").any(text::contains) -> "series"
-            listOf("movie", "film", "افلام", "أفلام", "فيلم", "أفلام أجنبية").any(text::contains) -> "movies"
+            listOf("anime", "animation", "انمي", "أنمي").any(text::contains) -> "anime"
+            listOf("cartoon", "cartoons", "رسوم", "كرتون").any(text::contains) -> "cartoon"
+            listOf("series", "مسلسل", "مسلسلات", "show").any(text::contains) -> "series"
+            listOf("movie", "film", "افلام", "أفلام", "فيلم").any(text::contains) -> "movies"
             else -> null
         }
     }
@@ -781,25 +781,32 @@ class TeleboxProvider : MainAPI() {
             val work = TitleParser.clean(workName, true)
             val videos = collectWorkVideos(accountPid, seasonContext)
             if (videos.isEmpty()) throw ErrorLoadingException("لا توجد ملفات فيديو داخل هذا المجلد")
-            val isSeries = videos.size > 1
+            val groups = videos.groupBy { (node, season) ->
+                val parsed = TitleParser.clean(displayName(node), false)
+                "${parsed.title.lowercase()}|${parsed.season ?: season}|${parsed.episode ?: -1}"
+            }
+            val isSeries = groups.size > 1
             val poster = if (postersEnabled) MetadataManager.poster(work.title, work.year, isSeries, tmdbKey) else null
             val plot = MetadataManager.plot(work.title, work.year, isSeries, tmdbKey)
             if (!isSeries) {
-                val node = videos.first().first
-                return newMovieLoadResponse(work.title, url, TvType.Movie, variantData(accountPid, listOf(node))) {
+                val members = groups.values.firstOrNull().orEmpty().map { it.first }
+                val node = members.firstOrNull() ?: videos.first().first
+                return newMovieLoadResponse(work.title, url, TvType.Movie, variantData(accountPid, members)) {
                     posterUrl = cloudThumbnail(node) ?: poster; year = work.year; this.plot = nodePlot(node) ?: plot
                 }
             }
-            val episodes = videos.sortedWith(compareBy<Pair<JsonNode, Int>>({ it.second }, { TitleParser.clean(displayName(it.first), false).episode ?: Int.MAX_VALUE }, { naturalSortKey(displayName(it.first)) })).map { (node, season) ->
+            val episodes = groups.values.map { group ->
+                val node = group.first().first
+                val season = group.first().second
                 val parsed = TitleParser.clean(displayName(node), false)
-                newEpisode(accountNodeUrl(node), {
+                newEpisode(variantData(accountPid, group.map { it.first }), {
                     name = parsed.label
                     posterUrl = cloudThumbnail(node) ?: poster
                     runTime = cloudDurationSeconds(node)
                     this.season = parsed.season ?: season
                     this.episode = parsed.episode ?: 1
                 }, false)
-            }
+            }.sortedWith(compareBy({ it.season ?: 1 }, { it.episode ?: 1 }))
             return newTvSeriesLoadResponse(work.title, url, TvType.TvSeries, episodes) {
                 posterUrl = poster; year = work.year; this.plot = plot
             }
@@ -826,7 +833,7 @@ class TeleboxProvider : MainAPI() {
         val nodes = accountList(pid)
         val out = mutableListOf<Pair<JsonNode, Int>>()
         nodes.filter { isVideoFile(it) }.forEach { out += it to (seasonContext ?: 1) }
-        nodes.filter { isDirectory(it) }.forEach { folder ->
+        nodes.filter { isDirectory(it) && isStructuralFolder(it) }.forEach { folder ->
             val childSeason = TitleParser.parseSeason(displayName(folder)) ?: TitleParser.parsePart(displayName(folder)) ?: seasonContext ?: 1
             out += collectWorkVideos(folder.path("id").asText(), childSeason, depth + 1)
         }
