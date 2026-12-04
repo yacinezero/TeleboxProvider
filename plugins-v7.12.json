@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.12/TeleboxProvider-v7.12.cs3",
+    "status": 1,
+    "version": 47,
+    "name": "Telebox / Linkbox (v7.12)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.12: fixes quality-variant playback and HTTP 2004 errors, discovers nested work folders, uses metadata-first hero posters, and adds trusted Wikipedia search plus IMDb v3 fallbacks with Arabic plot priority.",
+    "fileSize": 98266,
+    "sha256": "6227f159c0d454234525fc9818426c3f8143d7cb57d9f93e1151150620a4503d",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
