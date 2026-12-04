@@ -571,6 +571,19 @@ class TeleboxProvider : MainAPI() {
             .map { node.path(it).asText("") }
             .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
 
+    private fun cdnOk(url: String): Boolean = runCatching {
+        http.newCall(Request.Builder().url(url)
+            .header("User-Agent", BROWSER_UA)
+            .header("Referer", "$mainUrl/")
+            .header("Range", "bytes=0-1")
+            .build()).execute().use { it.code in 200..299 }
+    }.getOrDefault(false)
+
+    private fun tsFresh(url: String): Boolean {
+        val ts = Uri.parse(url).getQueryParameter("ts")?.toLongOrNull() ?: return true
+        return System.currentTimeMillis() / 1000 < ts - 60
+    }
+
     private fun withFilename(url: String, name: String): String {
         if (name.isBlank() || url.contains("filename=", true)) return url
         return Uri.parse(url).buildUpon().appendQueryParameter("filename", name).build().toString()
@@ -786,29 +799,30 @@ class TeleboxProvider : MainAPI() {
                 "${parsed.title.lowercase()}|${parsed.season ?: season}|${parsed.episode ?: -1}"
             }
             val isSeries = groups.size > 1
-            val poster = if (postersEnabled) MetadataManager.poster(work.title, work.year, isSeries, tmdbKey) else null
+            val metadataPoster = if (postersEnabled) MetadataManager.poster(work.title, work.year, isSeries, tmdbKey) else null
+            val hero = metadataPoster ?: videos.firstOrNull()?.let { cloudThumbnail(it.first) }
             val plot = MetadataManager.plot(work.title, work.year, isSeries, tmdbKey)
             if (!isSeries) {
                 val members = groups.values.firstOrNull().orEmpty().map { it.first }
                 val node = members.firstOrNull() ?: videos.first().first
-                return newMovieLoadResponse(work.title, url, TvType.Movie, variantData(accountPid, members)) {
-                    posterUrl = cloudThumbnail(node) ?: poster; year = work.year; this.plot = nodePlot(node) ?: plot
+                return newMovieLoadResponse(work.title, url, TvType.Movie, variantData(members)) {
+                    posterUrl = hero; year = work.year; this.plot = nodePlot(node) ?: plot
                 }
             }
             val episodes = groups.values.map { group ->
                 val node = group.first().first
                 val season = group.first().second
                 val parsed = TitleParser.clean(displayName(node), false)
-                newEpisode(variantData(accountPid, group.map { it.first }), {
+                newEpisode(variantData(group.map { it.first }), {
                     name = parsed.label
-                    posterUrl = cloudThumbnail(node) ?: poster
+                    posterUrl = cloudThumbnail(node) ?: hero
                     runTime = cloudDurationSeconds(node)
                     this.season = parsed.season ?: season
                     this.episode = parsed.episode ?: 1
                 }, false)
             }.sortedWith(compareBy({ it.season ?: 1 }, { it.episode ?: 1 }))
             return newTvSeriesLoadResponse(work.title, url, TvType.TvSeries, episodes) {
-                posterUrl = poster; year = work.year; this.plot = plot
+                posterUrl = hero; year = work.year; this.plot = plot
             }
         }
         val (token, pid) = parseNodeUrl(url) ?: return newMovieLoadResponse("Linkbox file", url, TvType.Movie, url)
@@ -819,7 +833,8 @@ class TeleboxProvider : MainAPI() {
             val (node, path) = ordered.first(); val parsed = TitleParser.clean(path.substringAfterLast("/"), false)
             val poster = if (postersEnabled) MetadataManager.poster(parsed.title, parsed.year, false, tmdbKey) else null
             val plot = MetadataManager.plot(parsed.title, parsed.year, false, tmdbKey)
-            return newMovieLoadResponse(parsed.title, url, TvType.Movie, nodeUrl(token, node)) { posterUrl = cloudThumbnail(node) ?: poster; year = parsed.year; this.plot = plot }
+            val hero = poster ?: cloudThumbnail(node)
+            return newMovieLoadResponse(parsed.title, url, TvType.Movie, nodeUrl(token, node)) { posterUrl = hero; year = parsed.year; this.plot = plot }
         }
         val workTitle = workTitleFromPath(ordered.firstOrNull()?.second.orEmpty()); val work = TitleParser.clean(workTitle, true)
         val poster = if (postersEnabled) MetadataManager.poster(work.title, work.year, true, tmdbKey) else null
@@ -829,19 +844,26 @@ class TeleboxProvider : MainAPI() {
     }
 
     private suspend fun collectWorkVideos(pid: String, seasonContext: Int?, depth: Int = 0): List<Pair<JsonNode, Int>> {
-        if (depth > 12) return emptyList()
+        if (depth > 3) return emptyList()
         val nodes = accountList(pid)
         val out = mutableListOf<Pair<JsonNode, Int>>()
         nodes.filter { isVideoFile(it) }.forEach { out += it to (seasonContext ?: 1) }
-        nodes.filter { isDirectory(it) && isStructuralFolder(it) }.forEach { folder ->
+        nodes.filter { isDirectory(it) && !isCategoryContainer(it) }.forEach { folder ->
             val childSeason = TitleParser.parseSeason(displayName(folder)) ?: TitleParser.parsePart(displayName(folder)) ?: seasonContext ?: 1
             out += collectWorkVideos(folder.path("id").asText(), childSeason, depth + 1)
         }
         return out
     }
 
-    private fun variantData(pid: String, members: List<JsonNode>): String {
-        val root = mapper.createObjectNode(); root.put("pid", pid); val ids = root.putArray("ids"); members.forEach { ids.add(itemId(it)) }
+    private fun variantData(members: List<JsonNode>): String {
+        val root = mapper.createArrayNode()
+        members.forEach { node ->
+            root.addObject().apply {
+                put("pid", node.path("pid").asText("0"))
+                put("id", itemId(node))
+                put("q", TitleParser.clean(displayName(node), false).quality ?: 0)
+            }
+        }
         return android.util.Base64.encodeToString(mapper.writeValueAsBytes(root), android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP)
     }
 
@@ -906,19 +928,31 @@ class TeleboxProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val decoded = runCatching { mapper.readTree(android.util.Base64.decode(data, android.util.Base64.URL_SAFE)) }.getOrNull()
-        if (decoded != null && decoded.has("ids")) {
-            val pid = decoded.path("pid").asText()
-            val list = accountList(pid, forceRefresh = true)
-            decoded.path("ids").elements().forEach { idNode ->
-                val node = list.firstOrNull { itemId(it) == idNode.asText() } ?: return@forEach
-                val u = withFilename(directUrl(node) ?: return@forEach, displayName(node))
-                val q = TitleParser.clean(displayName(node), false).quality
-                callback(newExtractorLink(source = name, name = "Linkbox ${q ?: 0}p", url = u, type = ExtractorLinkType.VIDEO) {
-                    referer = mainUrl; headers = mapOf("User-Agent" to BROWSER_UA)
-                    quality = when (q) { 1080 -> Qualities.P1080.value; 720 -> Qualities.P720.value; 480 -> Qualities.P480.value; else -> Qualities.Unknown.value }
-                })
+        if (decoded != null && decoded.isArray && decoded.size() > 0 && decoded[0].has("id")) {
+            var emitted = 0
+            decoded.elements().asSequence().groupBy { it.path("pid").asText("0") }.forEach { (pid, items) ->
+                var list = accountList(pid, forceRefresh = true)
+                items.forEach { item ->
+                    val id = item.path("id").asText()
+                    var node = list.firstOrNull { itemId(it) == id }
+                    var url = node?.let { directUrl(it) }
+                    if (url == null || !tsFresh(url)) {
+                        list = accountList(pid, forceRefresh = true)
+                        node = list.firstOrNull { itemId(it) == id }
+                        url = node?.let { directUrl(it) }
+                    }
+                    if (node == null || url == null) return@forEach
+                    val finalUrl = withFilename(url, displayName(node))
+                    if (!cdnOk(finalUrl)) return@forEach
+                    val q = item.path("q").asInt(0)
+                    callback(newExtractorLink(source = name, name = "Linkbox ${q}p", url = finalUrl, type = ExtractorLinkType.VIDEO) {
+                        referer = mainUrl; headers = mapOf("User-Agent" to BROWSER_UA)
+                        quality = when (q) { 1080 -> Qualities.P1080.value; 720 -> Qualities.P720.value; 480 -> Qualities.P480.value; else -> Qualities.Unknown.value }
+                    })
+                    emitted++
+                }
             }
-            return true
+            if (emitted > 0) return true
         }
         val direct = when {
             embeddedUrl(data)?.let { it.startsWith("http://") || it.startsWith("https://") } == true -> embeddedUrl(data)

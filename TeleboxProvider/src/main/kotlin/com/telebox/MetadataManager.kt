@@ -51,8 +51,15 @@ object MetadataManager {
         if (series) tvMaze(title, year)?.let { poster = it.first; plot = it.second }
         if (poster == null) imdb(title, year, series)?.let { poster = it }
         if (tmdbKey.isNotBlank()) tmdb(title, year, series, tmdbKey, "ar")?.let { if (poster == null) poster = it.first; if (plot == null) plot = it.second }
-        if (poster == null || plot == null) wikipediaAr(title)?.let { if (poster == null) poster = it.first; if (plot == null) plot = it.second }
-        if (poster == null || plot == null) wikipedia(title, "en")?.let { if (poster == null) poster = it.first; if (plot == null) plot = it.second }
+        wikipediaAr(title)?.let {
+            if (poster == null) poster = it.first
+            if (it.second != null) plot = it.second
+        }
+        wikipedia(title, "en")?.let { if (poster == null) poster = it.first; if (plot == null) plot = it.second }
+        if (poster == null || plot == null) wikipediaSearch(title)?.let {
+            if (poster == null) poster = it.first
+            if (plot == null) plot = it.second
+        }
         if (plot == null && series) tvMaze(title, year)?.let { plot = it.second }
         return Entry(0, poster, plot)
     }
@@ -65,8 +72,14 @@ object MetadataManager {
         }.firstOrNull()
     }
     private fun imdb(title: String, year: Int?, series: Boolean): String? {
-        val first = title.firstOrNull()?.lowercaseChar() ?: return null; val root = get("https://v2.sg.media-imdb.com/suggestion/$first/${enc(title)}.json") ?: return null
-        return root.path("d").elements().asSequence().filter { it.path("qid").asText("") == if (series) "tvSeries" else "movie" }.filter { accepted(it.path("l").asText(""), title, it.path("y").asInt(0).takeIf { y -> y > 0 }, year) }.mapNotNull { it.path("i").path("imageUrl").asText("").ifBlank { null } }.firstOrNull()
+        val first = title.firstOrNull()?.lowercaseChar() ?: return null
+        fun parse(root: JsonNode?): String? = root?.path("d")?.elements()?.asSequence()
+            ?.filter { it.path("qid").asText("") == if (series) "tvSeries" else "movie" }
+            ?.filter { accepted(it.path("l").asText(""), title, it.path("y").asInt(0).takeIf { y -> y > 0 }, year) }
+            ?.mapNotNull { it.path("i").path("imageUrl").asText("").ifBlank { null } }
+            ?.firstOrNull()
+        return parse(get("https://v2.sg.media-imdb.com/suggestion/$first/${enc(title)}.json"))
+            ?: parse(get("https://v3.sg.media-imdb.com/suggestion/$first/${enc(title)}.json"))
     }
     private fun tmdb(title: String, year: Int?, series: Boolean, key: String, lang: String): Pair<String?, String?>? {
         val kind = if (series) "tv" else "movie"; val root = get("https://api.themoviedb.org/3/search/$kind?api_key=${enc(key)}&query=${enc(title)}&language=$lang") ?: return null
@@ -75,11 +88,18 @@ object MetadataManager {
             if (!accepted(name, title, y, year)) null else item.path("poster_path").asText("").ifBlank { null }?.let { p -> "https://image.tmdb.org/t/p/w500$p" to item.path("overview").asText("").ifBlank { null } }
         }?.firstOrNull()
     }
-    private fun wikipedia(title: String, lang: String): Pair<String?, String?>? {
+    private fun wikipedia(title: String, lang: String, trust: Boolean = false): Pair<String?, String?>? {
         val root = get("https://$lang.wikipedia.org/api/rest_v1/page/summary/${enc(title)}") ?: return null
-        if (lang == "en" && !accepted(root.path("title").asText(""), title, null, null)) return null
+        if (lang == "en" && !trust && !accepted(root.path("title").asText(""), title, null, null)) return null
         val p = root.path("originalimage").path("source").asText("").ifBlank { root.path("thumbnail").path("source").asText("") }.ifBlank { null }
         return p to root.path("extract").asText("").ifBlank { null }
+    }
+    private fun wikipediaSearch(title: String): Pair<String?, String?>? {
+        val root = get("https://en.wikipedia.org/w/rest.php/v1/search/title?q=${enc(title)}&limit=3") ?: return null
+        val key = root.path("pages").elements().asSequence()
+            .mapNotNull { it.path("key").asText("").ifBlank { null } }
+            .firstOrNull() ?: return null
+        return wikipedia(key, "en", trust = true)
     }
     private fun wikipediaAr(title: String): Pair<String?, String?>? {
         val ll = get("https://en.wikipedia.org/w/api.php?action=query&titles=${enc(title)}&prop=langlinks&lllang=ar&format=json&redirects=1") ?: return null
