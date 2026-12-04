@@ -55,7 +55,7 @@ object MetadataManager {
     }
 
     private fun key(title: String, year: Int?, series: Boolean) =
-        "${TitleParser.normalized(title)}:${year ?: 0}:${if (series) "s" else "m"}"
+        "v713:${TitleParser.normalized(title)}:${year ?: 0}:${if (series) "s" else "m"}"
 
     fun cachedPoster(title: String, isSeries: Boolean): String? {
         val p = TitleParser.clean(title, isFolder = true)
