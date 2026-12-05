@@ -1,0 +1,9 @@
+{
+  "name": "Telebox / Linkbox v7.17",
+  "description": "v7.17 fixes gray cards with a local poster store, background retries, positive-cache migration, network-free home card rendering, and Arabic-first descriptions. v7.15 and v7.16 remain available for rollback.",
+  "iconUrl": "https://www.linkbox.to/favicon.ico",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/be516982daa90be1a47df2847839f2d5518a0d65/plugins-v7.17.json"
+  ]
+}

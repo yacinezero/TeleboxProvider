@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.17/TeleboxProvider-v7.17.cs3",
+    "status": 1,
+    "version": 52,
+    "name": "Telebox / Linkbox (v7.17)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.17: migrates positive v7.15 poster records, uses a local poster store and background worker, renders home cards without network, and prioritizes Arabic metadata.",
+    "fileSize": 103593,
+    "sha256": "14074f935ac95eea3cb1f969a8bd661295e6645b8b1503868d3d3bc8065d9925",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
