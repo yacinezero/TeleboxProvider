@@ -16,7 +16,9 @@ object PosterWorker {
 
     fun request(title: String, year: Int?, series: Boolean, tmdbKey: String): Deferred<PosterStore.Rec> {
         val key = PosterStore.key(title, year, series)
-        PosterStore.get(key)?.let { return CompletableDeferred(it) }
+        PosterStore.get(key)?.takeIf { it.poster != null && !PosterStore.posterRetryAllowed(key) }?.let {
+            return CompletableDeferred(it)
+        }
         return inflight.computeIfAbsent(key) {
             scope.async { resolveWithRetry(key, title, year, series, tmdbKey, 0) }
                 .also { deferred -> deferred.invokeOnCompletion { inflight.remove(key) } }
@@ -32,14 +34,18 @@ object PosterWorker {
         attempt: Int
     ): PosterStore.Rec {
         val result = MetadataManager.resolve(title, year, series, tmdbKey)
-        val record = PosterStore.Rec(
-            System.currentTimeMillis() + when {
+        val now = System.currentTimeMillis()
+        val recordExp = now + when {
                 result.poster != null || result.plot != null -> 30L * 24 * 3600_000L
                 result.hadError -> 60_000L
                 else -> 6 * 3600_000L
-            },
-            result.poster, result.plot, result.lang
-        )
+            }
+        val posterExp = now + when {
+            result.poster != null -> 30L * 24 * 3600_000L
+            result.hadError -> 60_000L
+            else -> 6 * 3600_000L
+        }
+        val record = PosterStore.Rec(recordExp, result.poster, result.plot, result.lang, posterExp)
         PosterStore.put(key, record)
         if (result.poster == null && result.hadError && attempt < 3) {
             scope.launch {

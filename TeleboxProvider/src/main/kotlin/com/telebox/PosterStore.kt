@@ -6,7 +6,13 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 object PosterStore {
-    data class Rec(val exp: Long, val poster: String?, val plot: String?, val lang: String?)
+    data class Rec(
+        val exp: Long,
+        val poster: String?,
+        val plot: String?,
+        val lang: String?,
+        val posterExp: Long = exp
+    )
     private val mapper = jacksonObjectMapper()
     private val mem = ConcurrentHashMap<String, Rec>()
     private var disk: File? = null
@@ -22,7 +28,8 @@ object PosterStore {
                     v.path("exp").asLong(),
                     v.path("p").asText("").ifBlank { null },
                     v.path("s").asText("").ifBlank { null },
-                    v.path("l").asText("").ifBlank { null }
+                    v.path("l").asText("").ifBlank { null },
+                    v.path("pe").asLong(v.path("exp").asLong())
                 )
             }
         }
@@ -37,7 +44,7 @@ object PosterStore {
                 val exp = v.path("exp").asLong(0)
                 if (exp > now && (poster != null || plot != null)) {
                     val key = oldKey.removePrefix("v713:")
-                    if (mem[key] == null) mem[key] = Rec(exp, poster, plot, null)
+                    if (mem[key] == null) mem[key] = Rec(exp, poster, plot, null, exp)
                 }
             }
             save()
@@ -48,7 +55,7 @@ object PosterStore {
         val root = mapper.createObjectNode()
         mem.forEach { (k, v) ->
             root.putObject(k).put("exp", v.exp).put("p", v.poster ?: "")
-                .put("s", v.plot ?: "").put("l", v.lang ?: "")
+                .put("s", v.plot ?: "").put("l", v.lang ?: "").put("pe", v.posterExp)
         }
         disk?.parentFile?.mkdirs()
         disk?.writeText(mapper.writeValueAsString(root))
@@ -58,6 +65,11 @@ object PosterStore {
         "${TitleParser.normalized(title)}:${year ?: 0}:${if (series) "s" else "m"}"
 
     fun get(key: String): Rec? = mem[key]?.takeIf { it.exp > System.currentTimeMillis() }
+    fun getPoster(key: String): String? = mem[key]?.takeIf {
+        it.poster != null && it.posterExp > System.currentTimeMillis()
+    }?.poster
+    fun posterRetryAllowed(key: String): Boolean =
+        mem[key]?.let { it.posterExp <= System.currentTimeMillis() } ?: true
     fun put(key: String, record: Rec) { mem[key] = record; save() }
     fun putError(key: String) = put(key, Rec(System.currentTimeMillis() + 60_000L, null, null, null))
     fun putNoMatch(key: String) = put(key, Rec(System.currentTimeMillis() + 6 * 3600_000L, null, null, null))

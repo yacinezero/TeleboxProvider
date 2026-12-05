@@ -276,11 +276,31 @@ class TeleboxProvider : MainAPI() {
                 homeCategoryCache[homeNodeKey(node)] == "series"
             val year = TitleParser.clean(title, true).year
             val cached = PosterStore.get(PosterStore.key(title, year, series))
-            if (cached == null && postersEnabled) PosterWorker.request(title, year, series, tmdbKey)
+            if (cached?.poster == null && postersEnabled) PosterWorker.request(title, year, series, tmdbKey)
             val poster = if (postersEnabled) cached?.poster else null
             val url = publicToken?.let { nodeUrl(it, node) } ?: accountNodeUrl(node, homeChainCache[homeNodeKey(node)])
             newMovieSearchResponse(title, url, TvType.Movie) { posterUrl = poster }
         } }.awaitAll()
+    }
+
+    private suspend fun warmVisibleHomePosters(
+        nodes: List<JsonNode>,
+        publicToken: String?,
+        category: String,
+        page: Int
+    ) = coroutineScope {
+        val selected = nodes.filter { category == "all" || publicToken != null || homeCategoryCache[homeNodeKey(it)] == category }
+        val visible = (if (randomRowsEnabled()) selected.shuffled() else selected.sortedByDescending { nodeDate(it) })
+            .drop(page.coerceAtLeast(0) * 48).take(24)
+        visible.map { node ->
+            async {
+                val title = cleanName(node)
+                val series = category == "series" || category == "anime" || category == "cartoon" ||
+                    homeCategoryCache[homeNodeKey(node)] == "series"
+                val year = TitleParser.clean(title, true).year
+                if (postersEnabled) PosterWorker.request(title, year, series, tmdbKey).await()
+            }
+        }.awaitAll()
     }
 
     private fun nodeDate(node: JsonNode): Long {
@@ -728,12 +748,14 @@ class TeleboxProvider : MainAPI() {
             val (token, rootPid) = shareParts(link)
             val nodes = if (category == "all") publicHomeList(link)
             else collectPublicHomeNodes(token, rootPid, category)
+            withTimeoutOrNull(4_000L) { warmVisibleHomePosters(nodes, token, category, page) }
             homeCards(nodes, token, category, page)
         } else {
             val pid = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)
                 ?.getString(TeleboxPlugin.KEY_FOLDER_ID, "0").orEmpty()
             val nodes = if (category == "all") homeNodesForRoot(pid)
             else homeNodesForCategory(pid, category)
+            withTimeoutOrNull(4_000L) { warmVisibleHomePosters(nodes, null, category, page) }
             homeCards(nodes, null, category, page)
         }
         return newHomePageResponse(listOf(HomePageList(request.name, items)), false)

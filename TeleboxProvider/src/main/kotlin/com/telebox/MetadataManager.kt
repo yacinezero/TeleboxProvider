@@ -36,7 +36,7 @@ object MetadataManager {
         PosterWorker.request(title, year, series, tmdbKey).await().poster
 
     fun cachedPoster(title: String, year: Int?, series: Boolean, tmdbKey: String): String? =
-        PosterStore.get(PosterStore.key(title, year, series))?.poster
+        PosterStore.getPoster(PosterStore.key(title, year, series))
 
     suspend fun resolve(title: String, year: Int?, series: Boolean, tmdbKey: String): Resolved {
         val parsed = TitleParser.clean(title, isFolder = true)
