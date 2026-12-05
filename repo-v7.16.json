@@ -1,0 +1,9 @@
+{
+  "name": "Telebox / Linkbox v7.16",
+  "description": "v7.16 uses a local poster store and background worker, keeps home card rendering network-free, and gives Arabic descriptions priority. Previous versions remain available for rollback.",
+  "iconUrl": "https://www.linkbox.to/favicon.ico",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/52883eb74ac6877303b417494408c7219c43ae40/plugins-v7.16.json"
+  ]
+}

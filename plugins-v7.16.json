@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.16/TeleboxProvider-v7.16.cs3",
+    "status": 1,
+    "version": 51,
+    "name": "Telebox / Linkbox (v7.16)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.16: separates local poster storage from rendering, retries missing posters, and prioritizes Arabic metadata for Latin-language works.",
+    "fileSize": 103053,
+    "sha256": "d580d8c1eae3d187966256376e9d430c05ced518d75e03e0751507e2ca113fd7",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
