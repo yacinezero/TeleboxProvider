@@ -843,7 +843,8 @@ class TeleboxProvider : MainAPI() {
                 }, false)
             }.sortedWith(compareBy({ it.season ?: 1 }, { it.episode ?: 1 }))
             return newTvSeriesLoadResponse(work.title, url, TvType.TvSeries, episodes) {
-                posterUrl = hero; year = work.year; this.plot = plot
+                posterUrl = hero; year = work.year
+                this.plot = plot ?: videos.firstOrNull()?.let { nodePlot(it.first) }
             }
         }
         val (token, pid) = parseNodeUrl(url) ?: return newMovieLoadResponse("Linkbox file", url, TvType.Movie, url)
@@ -861,7 +862,10 @@ class TeleboxProvider : MainAPI() {
         val poster = if (postersEnabled) MetadataManager.poster(work.title, work.year, true, tmdbKey) else null
         val plot = withTimeoutOrNull(6000L) { MetadataManager.plot(work.title, work.year, true, tmdbKey) }
         val episodes = ordered.map { (node, path) -> val parsed = TitleParser.clean(path.substringAfterLast("/"), false); newEpisode(nodeUrl(token, node), { name = parsed.label; posterUrl = cloudThumbnail(node) ?: poster; runTime = cloudDurationSeconds(node); this.season = parsed.season ?: 1; this.episode = parsed.episode ?: 1 }, false) }
-        return newTvSeriesLoadResponse(work.title, url, TvType.TvSeries, episodes) { posterUrl = poster; year = work.year; this.plot = plot }
+        return newTvSeriesLoadResponse(work.title, url, TvType.TvSeries, episodes) {
+            posterUrl = poster; year = work.year
+            this.plot = plot ?: ordered.firstOrNull()?.let { nodePlot(it.first) }
+        }
     }
 
     private suspend fun collectWorkVideos(pid: String, seasonContext: Int?, depth: Int = 0): List<Pair<JsonNode, Int>> {
@@ -869,7 +873,8 @@ class TeleboxProvider : MainAPI() {
         val nodes = accountList(pid)
         val out = mutableListOf<Pair<JsonNode, Int>>()
         nodes.filter { isVideoFile(it) }.forEach { out += it to (seasonContext ?: 1) }
-        nodes.filter { isDirectory(it) && !isCategoryContainer(it) }.forEach { folder ->
+        // Season/Part folders are structural, not category containers; recurse into them.
+        nodes.filter { isDirectory(it) && (!isCategoryContainer(it) || isStructuralFolder(it)) }.forEach { folder ->
             val childSeason = TitleParser.parseSeason(displayName(folder)) ?: TitleParser.parsePart(displayName(folder)) ?: seasonContext ?: 1
             out += collectWorkVideos(folder.path("id").asText(), childSeason, depth + 1)
         }

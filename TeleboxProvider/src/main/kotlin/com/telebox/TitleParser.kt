@@ -45,6 +45,7 @@ object TitleParser {
         }
         var title = work.replace(Regex("[._]+"), " ")
             .replace(Regex("(?i)\\b(?:S\\d{1,2}\\s*E\\d{1,3}|EP(?:ISODE)?[ ._-]?\\d{1,3}|الحلقة\\s*\\d{1,3})\\b"), " ")
+            .replace(Regex("(?i)\\bS\\d{1,2}\\b"), " ")
             .replace(Regex("(?i)\\b(?:الموسم|موسم|season|الجزء|جزء|part|cd|disc)\\s*[\\wء-ي]+\\b"), " ")
             .replace(Regex("(?i)\\b(?:\\d{3,4}[pi]|4k|8k|web[- ]?dl|webrip|bluray|brrip|hdr|x26[45]|hevc|aac|proper|repack)\\b"), " ")
             .replace(Regex("(?i)\\s*[-–:]?\\s*(movie|series|film|فيلم|مسلسل)\\s*$"), " ")

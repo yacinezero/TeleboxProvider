@@ -73,9 +73,23 @@ object MetadataManager {
             poster = it.first
             if (plotEn == null) plotEn = it.second
         }
+        // Home folders do not always carry a reliable category. Try the TV catalogue
+        // as a fallback instead of forcing every unknown folder through movie matching.
+        if (!series && (poster == null || plotEn == null)) {
+            use("tvmaze-fallback", tvMaze(parsed.title, effectiveYear)).firstOrNull()?.let {
+                if (poster == null) poster = it.first
+                if (plotEn == null) plotEn = it.second
+            }
+        }
         if (tmdbKey.isNotBlank()) use("tmdb", tmdb(parsed.title, effectiveYear, series, tmdbKey, "en")).firstOrNull()?.let {
             if (poster == null) poster = it.first
             if (plotEn == null) plotEn = it.second
+        }
+        if (tmdbKey.isNotBlank() && poster == null) {
+            use("tmdb-opposite", tmdb(parsed.title, effectiveYear, !series, tmdbKey, "en")).firstOrNull()?.let {
+                poster = it.first
+                if (plotEn == null) plotEn = it.second
+            }
         }
 
         // Arabic description is deliberately independent of plotEn.
@@ -144,7 +158,7 @@ object MetadataManager {
     }
 
     private fun wiki(title: String, lang: String, trust: Boolean): List<Pair<String?, String?>>? {
-        if (!PosterStore.allow("wiki")) return emptyList()
+        if (!PosterStore.allow("wiki-$lang")) return emptyList()
         val root = get("https://$lang.wikipedia.org/api/rest_v1/page/summary/${enc(title)}") ?: return null
         val name = root.path("title").asText("")
         if (lang == "en" && !trust && !accepted(name, title, null, null)) return emptyList()
@@ -158,9 +172,12 @@ object MetadataManager {
     private fun wikiSearch(title: String, year: Int?): List<Pair<String?, String?>>? {
         if (!PosterStore.allow("wikisearch")) return emptyList()
         val query = if (year != null) "$title $year film" else title
-        val root = get("https://en.wikipedia.org/w/rest.php/v1/search/title?q=${enc(query)}&limit=3") ?: return null
-        val key = root.path("pages").elements().asSequence()
-            .mapNotNull { it.path("key").asText("").ifBlank { null } }.firstOrNull()
+        val rest = get("https://en.wikipedia.org/w/rest.php/v1/search/title?q=${enc(query)}&limit=3")
+        val restKey = rest?.path("pages")?.elements()?.asSequence()
+            ?.mapNotNull { it.path("key").asText("").ifBlank { null } }?.firstOrNull()
+        val api = if (restKey == null) get("https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${enc(query)}&srlimit=3&format=json") else null
+        val key = restKey ?: api?.path("query")?.path("search")?.elements()?.asSequence()
+            ?.mapNotNull { it.path("title").asText("").ifBlank { null } }?.firstOrNull()
             ?: return emptyList()
         return wiki(key, "en", true) ?: emptyList()
     }
@@ -176,9 +193,12 @@ object MetadataManager {
 
     private fun wikiArSearch(title: String): List<Pair<String?, String?>>? {
         if (!PosterStore.allow("wiki-ar-search")) return emptyList()
-        val root = get("https://ar.wikipedia.org/w/rest.php/v1/search/title?q=${enc(title)}&limit=3") ?: return null
-        val key = root.path("pages").elements().asSequence()
-            .mapNotNull { it.path("key").asText("").ifBlank { null } }.firstOrNull()
+        val rest = get("https://ar.wikipedia.org/w/rest.php/v1/search/title?q=${enc(title)}&limit=3")
+        val restKey = rest?.path("pages")?.elements()?.asSequence()
+            ?.mapNotNull { it.path("key").asText("").ifBlank { null } }?.firstOrNull()
+        val api = if (restKey == null) get("https://ar.wikipedia.org/w/api.php?action=query&list=search&srsearch=${enc(title)}&srlimit=3&format=json") else null
+        val key = restKey ?: api?.path("query")?.path("search")?.elements()?.asSequence()
+            ?.mapNotNull { it.path("title").asText("").ifBlank { null } }?.firstOrNull()
             ?: return emptyList()
         return wiki(key, "ar", true) ?: emptyList()
     }
