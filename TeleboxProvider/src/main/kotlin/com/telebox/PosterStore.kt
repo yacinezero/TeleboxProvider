@@ -26,6 +26,22 @@ object PosterStore {
                 )
             }
         }
+        // Migrate only non-expired positive records from the v7.15 cache.
+        runCatching {
+            val legacy = File(ctx.cacheDir, "telebox-meta.json")
+            if (!legacy.exists()) return@runCatching
+            val now = System.currentTimeMillis()
+            mapper.readTree(legacy.readText()).fields().forEach { (oldKey, v) ->
+                val poster = v.path("p").asText("").ifBlank { null }
+                val plot = v.path("s").asText("").ifBlank { null }
+                val exp = v.path("exp").asLong(0)
+                if (exp > now && (poster != null || plot != null)) {
+                    val key = oldKey.removePrefix("v713:")
+                    if (mem[key] == null) mem[key] = Rec(exp, poster, plot, null)
+                }
+            }
+            save()
+        }
     }
 
     private fun save() = runCatching {
