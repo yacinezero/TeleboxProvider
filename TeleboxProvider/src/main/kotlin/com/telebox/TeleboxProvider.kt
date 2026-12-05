@@ -291,7 +291,7 @@ class TeleboxProvider : MainAPI() {
     ) = coroutineScope {
         val selected = nodes.filter { category == "all" || publicToken != null || homeCategoryCache[homeNodeKey(it)] == category }
         val visible = (if (randomRowsEnabled()) selected.shuffled() else selected.sortedByDescending { nodeDate(it) })
-            .drop(page.coerceAtLeast(0) * 48).take(24)
+            .drop(page.coerceAtLeast(0) * 48).take(12)
         visible.map { node ->
             async {
                 val title = cleanName(node)
@@ -748,14 +748,14 @@ class TeleboxProvider : MainAPI() {
             val (token, rootPid) = shareParts(link)
             val nodes = if (category == "all") publicHomeList(link)
             else collectPublicHomeNodes(token, rootPid, category)
-            withTimeoutOrNull(4_000L) { warmVisibleHomePosters(nodes, token, category, page) }
+            withTimeoutOrNull(8_000L) { warmVisibleHomePosters(nodes, token, category, page) }
             homeCards(nodes, token, category, page)
         } else {
             val pid = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)
                 ?.getString(TeleboxPlugin.KEY_FOLDER_ID, "0").orEmpty()
             val nodes = if (category == "all") homeNodesForRoot(pid)
             else homeNodesForCategory(pid, category)
-            withTimeoutOrNull(4_000L) { warmVisibleHomePosters(nodes, null, category, page) }
+            withTimeoutOrNull(8_000L) { warmVisibleHomePosters(nodes, null, category, page) }
             homeCards(nodes, null, category, page)
         }
         return newHomePageResponse(listOf(HomePageList(request.name, items)), false)

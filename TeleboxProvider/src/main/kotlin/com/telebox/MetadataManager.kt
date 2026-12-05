@@ -27,10 +27,10 @@ object MetadataManager {
         .build()
 
     suspend fun poster(title: String, year: Int?, series: Boolean, tmdbKey: String): String? =
-        resolve(title, year, series, tmdbKey).poster
+        PosterWorker.request(title, year, series, tmdbKey).await().poster
 
     suspend fun plot(title: String, year: Int?, series: Boolean, tmdbKey: String): String? =
-        resolve(title, year, series, tmdbKey).plot
+        PosterWorker.request(title, year, series, tmdbKey).await().plot
 
     suspend fun posterAndCache(title: String, year: Int?, series: Boolean, tmdbKey: String): String? =
         PosterWorker.request(title, year, series, tmdbKey).await().poster
@@ -65,12 +65,12 @@ object MetadataManager {
         if (poster == null) use("imdb", imdb(parsed.title, effectiveYear, series)).firstOrNull()?.let {
             poster = it
         }
-        if (poster == null) use("wikisearch", wikiSearch(parsed.title, effectiveYear)).firstOrNull()?.let {
-            poster = it.first
+        if (poster == null || plotEn == null) use("wikisearch", wikiSearch(parsed.title, effectiveYear)).firstOrNull()?.let {
+            if (poster == null) poster = it.first
             if (plotEn == null) plotEn = it.second
         }
-        if (poster == null) use("wiki", wiki(parsed.title, "en", false)).firstOrNull()?.let {
-            poster = it.first
+        if (poster == null || plotEn == null) use("wiki", wiki(parsed.title, "en", false)).firstOrNull()?.let {
+            if (poster == null) poster = it.first
             if (plotEn == null) plotEn = it.second
         }
         // Home folders do not always carry a reliable category. Try the TV catalogue
@@ -81,7 +81,7 @@ object MetadataManager {
                 if (plotEn == null) plotEn = it.second
             }
         }
-        if (tmdbKey.isNotBlank()) use("tmdb", tmdb(parsed.title, effectiveYear, series, tmdbKey, "en")).firstOrNull()?.let {
+        if (tmdbKey.isNotBlank() && (poster == null || plotEn == null)) use("tmdb", tmdb(parsed.title, effectiveYear, series, tmdbKey, "en")).firstOrNull()?.let {
             if (poster == null) poster = it.first
             if (plotEn == null) plotEn = it.second
         }
