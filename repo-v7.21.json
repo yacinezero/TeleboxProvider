@@ -1,0 +1,9 @@
+{
+  "name": "Telebox / Linkbox v7.21",
+  "description": "v7.21 restores season switching by normalizing common season and episode filename formats. Previous versions remain available for rollback.",
+  "iconUrl": "https://www.linkbox.to/favicon.ico",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/02ed5089470cae1d79033cc90e183fb554dcd31f/plugins-v7.21.json"
+  ]
+}

@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.21/TeleboxProvider-v7.21.cs3",
+    "status": 1,
+    "version": 56,
+    "name": "Telebox / Linkbox (v7.21)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.21: parses S01E01, 1x01, and Season 1 Episode 1 formats so CloudStream can group episodes into selectable seasons.",
+    "fileSize": 107635,
+    "sha256": "930990cace5591d7f51f1244f61eb4337ccc94fa8b1028f976bd7b4aae1524aa",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
