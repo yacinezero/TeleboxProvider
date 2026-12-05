@@ -4,6 +4,6 @@
   "iconUrl": "https://www.linkbox.to/favicon.ico",
   "manifestVersion": 1,
   "pluginLists": [
-    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/be516982daa90be1a47df2847839f2d5518a0d65/plugins-v7.17.json"
+    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/a2de804772bf008100b4580f98fa12653d564cca/plugins-v7.17.json"
   ]
 }
