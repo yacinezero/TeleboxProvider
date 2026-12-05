@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.19/TeleboxProvider-v7.19.cs3",
+    "status": 1,
+    "version": 54,
+    "name": "Telebox / Linkbox (v7.19)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.19: improves title matching, includes Season folders in episode collection, normalizes S01 names, and adds Arabic/metadata plot fallbacks.",
+    "fileSize": 107599,
+    "sha256": "e768bd68dcf65311220fcb11c6ae535dcc7ed8ffd1815c6b81bc3699fd50f044",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]

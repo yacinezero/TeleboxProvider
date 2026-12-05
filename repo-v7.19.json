@@ -1,0 +1,9 @@
+{
+  "name": "Telebox / Linkbox v7.19",
+  "description": "v7.19 improves missing posters and descriptions, restores Season folder grouping, and keeps v7.15-v7.18 available for rollback.",
+  "iconUrl": "https://www.linkbox.to/favicon.ico",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/cfbbd482a795c0f4dd88d2cd268132bd423019e3/plugins-v7.19.json"
+  ]
+}
