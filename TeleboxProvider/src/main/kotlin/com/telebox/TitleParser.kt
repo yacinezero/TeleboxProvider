@@ -27,10 +27,18 @@ object TitleParser {
         val quality = qualityMatch?.value?.filter(Char::isDigit)?.toIntOrNull()?.takeIf { it in resolutions }
         if (qualityMatch != null) work = work.replace(qualityMatch.value, " ")
         val se = Regex("(?i)\\bS(\\d{1,2})\\s*E(\\d{1,3})\\b").find(work)
+        val xe = Regex("(?i)\\b(\\d{1,2})\\s*[xX×]\\s*(\\d{1,3})\\b").find(work)
+        val seasonEpisode = Regex("(?i)\\b(?:season|الموسم)\\s*(\\d{1,2})\\s*(?:episode|ep|الحلقة)\\s*(\\d{1,3})\\b").find(work)
         val ep = Regex("(?i)\\b(?:EP|EPISODE|الحلقة)\\s*[-._ ]*(\\d{1,3})\\b").find(work)
-        val season = se?.groupValues?.get(1)?.toIntOrNull() ?: if (isFolder) parseSeason(work) else null
+        val season = se?.groupValues?.get(1)?.toIntOrNull()
+            ?: xe?.groupValues?.get(1)?.toIntOrNull()
+            ?: seasonEpisode?.groupValues?.get(1)?.toIntOrNull()
+            ?: if (isFolder) parseSeason(work) else null
         val part = if (isFolder) parsePart(work) else null
-        var episode = se?.groupValues?.get(2)?.toIntOrNull() ?: ep?.groupValues?.get(1)?.toIntOrNull()
+        var episode = se?.groupValues?.get(2)?.toIntOrNull()
+            ?: xe?.groupValues?.get(2)?.toIntOrNull()
+            ?: seasonEpisode?.groupValues?.get(2)?.toIntOrNull()
+            ?: ep?.groupValues?.get(1)?.toIntOrNull()
         val numeric = Regex("^(\\d{1,3})$").find(work.trim())
         if (numeric != null && quality == null) {
             if (isFolder) return ParsedTitle(work, year, numeric.value.toInt(), null, part, quality, "الموسم ${numeric.value}")
@@ -45,6 +53,8 @@ object TitleParser {
         }
         var title = work.replace(Regex("[._]+"), " ")
             .replace(Regex("(?i)\\b(?:S\\d{1,2}\\s*E\\d{1,3}|EP(?:ISODE)?[ ._-]?\\d{1,3}|الحلقة\\s*\\d{1,3})\\b"), " ")
+            .replace(Regex("(?i)\\b\\d{1,2}\\s*[xX×]\\s*\\d{1,3}\\b"), " ")
+            .replace(Regex("(?i)\\b(?:season|الموسم)\\s*\\d{1,2}\\s*(?:episode|ep|الحلقة)\\s*\\d{1,3}\\b"), " ")
             .replace(Regex("(?i)\\bS\\d{1,2}\\b"), " ")
             .replace(Regex("(?i)\\b(?:الموسم|موسم|season|الجزء|جزء|part|cd|disc)\\s*[\\wء-ي]+\\b"), " ")
             .replace(Regex("(?i)\\b(?:\\d{3,4}[pi]|4k|8k|web[- ]?dl|webrip|bluray|brrip|hdr|x26[45]|hevc|aac|proper|repack)\\b"), " ")
