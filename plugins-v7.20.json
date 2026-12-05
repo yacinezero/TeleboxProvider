@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.20/TeleboxProvider-v7.20.cs3",
+    "status": 1,
+    "version": 55,
+    "name": "Telebox / Linkbox (v7.20)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.20: persists plot and poster together, continues metadata lookup after finding a poster, and warms fewer visible home cards for longer.",
+    "fileSize": 107434,
+    "sha256": "8cd5c59e659f377034f5fab758b95e6ccf5e31eb8b649a37154b5bc02a72b57e",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]

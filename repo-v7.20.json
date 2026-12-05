@@ -1,0 +1,9 @@
+{
+  "name": "Telebox / Linkbox v7.20",
+  "description": "v7.20 improves home posters and Arabic descriptions while preserving season grouping and previous rollback versions.",
+  "iconUrl": "https://www.linkbox.to/favicon.ico",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/0d21e9a3abe3210b14e538ebdb5f517b151d9fdc/plugins-v7.20.json"
+  ]
+}
