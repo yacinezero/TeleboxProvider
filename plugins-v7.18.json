@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.18/TeleboxProvider-v7.18.cs3",
+    "status": 1,
+    "version": 53,
+    "name": "Telebox / Linkbox (v7.18)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.18: retries posters when metadata contains only a plot, separates poster TTL from plot TTL, and warms visible cards before local rendering.",
+    "fileSize": 106464,
+    "sha256": "c3fbab8689a50d2408d60e325de0686e7820f64148e944c859f201706435de18",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]

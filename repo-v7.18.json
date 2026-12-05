@@ -1,0 +1,9 @@
+{
+  "name": "Telebox / Linkbox v7.18",
+  "description": "v7.18 fixes gray cards caused by partial metadata records: poster fetch retries independently, visible cards are warmed before local rendering, and previous versions remain available for rollback.",
+  "iconUrl": "https://www.linkbox.to/favicon.ico",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/fc9f2b501339b7ede206ae6e43cba8bb36ef60fc/plugins-v7.18.json"
+  ]
+}
