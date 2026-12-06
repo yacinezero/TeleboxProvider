@@ -34,6 +34,7 @@ object PosterWorker {
         attempt: Int
     ): PosterStore.Rec {
         val result = MetadataManager.resolve(title, year, series, tmdbKey)
+        Trace.d("worker", "title=$title year=$year series=$series attempt=$attempt hadError=${result.hadError} noMatch=${result.noMatch} poster=${result.poster != null} plotLang=${result.lang}")
         val now = System.currentTimeMillis()
         val recordExp = now + when {
                 result.poster != null || result.plot != null -> 30L * 24 * 3600_000L

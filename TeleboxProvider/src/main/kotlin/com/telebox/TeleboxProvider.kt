@@ -69,6 +69,7 @@ class TeleboxProvider : MainAPI() {
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .callTimeout(10, TimeUnit.SECONDS)
+        .addInterceptor(NetLog())
         .build()
     private val folderSemaphore = Semaphore(6)
     private val homeDiscoveryMutex = Mutex()
@@ -151,8 +152,7 @@ class TeleboxProvider : MainAPI() {
             "series", "tv series", "tv", "shows", "foreign", "international", "content",
             "أنمي", "انمي", "رسوم", "كرتون", "أفلام", "افلام", "فيلم", "مسلسلات", "مسلسل",
             "أجنبي", "اجنبي", "محتوى", "مجلد", "folder", "كرتون", "رسوم"
-        ) || title.matches(Regex("^(season|الموسم)\\s*\\d+$")) ||
-            title.matches(Regex("^(?:ب?[- ]*)?(?:افلام|أفلام|فيلم|مسلسلات|مسلسل|انمي|أنمي|anime|series|movies|films|cartoon|كرتون|رسوم)(?:[- ].*)?$"))
+        ) || title.matches(Regex("^(?:ب?[- ]*)?(?:افلام|أفلام|فيلم|مسلسلات|مسلسل|انمي|أنمي|anime|series|movies|films|cartoon|كرتون|رسوم)(?:[- ].*)?$"))
     }
 
     private fun isStructuralFolder(node: JsonNode): Boolean {
@@ -275,9 +275,19 @@ class TeleboxProvider : MainAPI() {
             val series = category == "series" || category == "anime" || category == "cartoon" ||
                 homeCategoryCache[homeNodeKey(node)] == "series"
             val year = TitleParser.clean(title, true).year
-            val cached = PosterStore.get(PosterStore.key(title, year, series))
-            if (cached?.poster == null && postersEnabled) PosterWorker.request(title, year, series, tmdbKey)
-            val poster = if (postersEnabled) cached?.poster else null
+            val key = PosterStore.key(title, year, series)
+            val started = System.currentTimeMillis()
+            var rec = PosterStore.get(key)
+            if (rec?.poster == null && postersEnabled) {
+                rec = withTimeoutOrNull(2_500L) {
+                    PosterWorker.request(title, year, series, tmdbKey).await()
+                } ?: run {
+                    PosterWorker.request(title, year, series, tmdbKey)
+                    PosterStore.get(key)
+                }
+            }
+            Trace.d("home", "key=$key series=$series storeHit=${rec != null} waitedMs=${System.currentTimeMillis() - started} posterNull=${rec?.poster == null}")
+            val poster = if (postersEnabled) rec?.poster else null
             val url = publicToken?.let { nodeUrl(it, node) } ?: accountNodeUrl(node, homeChainCache[homeNodeKey(node)])
             newMovieSearchResponse(title, url, TvType.Movie) { posterUrl = poster }
         } }.awaitAll()
@@ -309,6 +319,11 @@ class TeleboxProvider : MainAPI() {
             node.path(key).asText("").toLongOrNull() ?: node.path(key).asLong(0).takeIf { it > 0 }
         }.firstOrNull() ?: 0L
     }
+
+    private fun seasonFromPath(path: String): Int? =
+        path.split("/").asReversed().asSequence()
+            .mapNotNull { TitleParser.parseSeason(it.trim()) ?: TitleParser.parsePart(it.trim()) }
+            .firstOrNull()
 
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
 
@@ -820,6 +835,10 @@ class TeleboxProvider : MainAPI() {
                 "${parsed.title.lowercase()}|${parsed.season ?: season}|${parsed.episode ?: -1}"
             }
             val isSeries = groups.size > 1
+            val seasonsFound = videos.map { (node, season) ->
+                TitleParser.clean(displayName(node), false).season ?: season
+            }.toSet().sorted()
+            Trace.d("load", "workTitle=${work.title} groups=${groups.size} seasons=$seasonsFound episodes=${videos.size} isSeries=$isSeries")
             val metadataPoster = if (postersEnabled) MetadataManager.poster(work.title, work.year, isSeries, tmdbKey) else null
             val hero = metadataPoster ?: videos.firstOrNull()?.let { cloudThumbnail(it.first) }
             val plot = withTimeoutOrNull(6000L) { MetadataManager.plot(work.title, work.year, isSeries, tmdbKey) }
@@ -850,7 +869,7 @@ class TeleboxProvider : MainAPI() {
         val (token, pid) = parseNodeUrl(url) ?: return newMovieLoadResponse("Linkbox file", url, TvType.Movie, url)
         val videos = mutableListOf<Pair<JsonNode, String>>()
         collectVideos(token, pid, "", 0, videos)
-        val ordered = videos.sortedWith(compareBy<Pair<JsonNode, String>>({ TitleParser.clean(it.second.substringAfterLast("/"), false).season ?: 1 }, { TitleParser.clean(it.second.substringAfterLast("/"), false).episode ?: Int.MAX_VALUE }, { naturalSortKey(it.second) }))
+        val ordered = videos.sortedWith(compareBy<Pair<JsonNode, String>>({ seasonFromPath(it.second) ?: TitleParser.clean(it.second.substringAfterLast("/"), false).season ?: 1 }, { TitleParser.clean(it.second.substringAfterLast("/"), false).episode ?: Int.MAX_VALUE }, { naturalSortKey(it.second) }))
         if (ordered.size == 1) {
             val (node, path) = ordered.first(); val parsed = TitleParser.clean(path.substringAfterLast("/"), false)
             val poster = if (postersEnabled) MetadataManager.poster(parsed.title, parsed.year, false, tmdbKey) else null
@@ -861,7 +880,12 @@ class TeleboxProvider : MainAPI() {
         val workTitle = workTitleFromPath(ordered.firstOrNull()?.second.orEmpty()); val work = TitleParser.clean(workTitle, true)
         val poster = if (postersEnabled) MetadataManager.poster(work.title, work.year, true, tmdbKey) else null
         val plot = withTimeoutOrNull(6000L) { MetadataManager.plot(work.title, work.year, true, tmdbKey) }
-        val episodes = ordered.map { (node, path) -> val parsed = TitleParser.clean(path.substringAfterLast("/"), false); newEpisode(nodeUrl(token, node), { name = parsed.label; posterUrl = cloudThumbnail(node) ?: poster; runTime = cloudDurationSeconds(node); this.season = parsed.season ?: 1; this.episode = parsed.episode ?: 1 }, false) }
+        val episodes = ordered.map { (node, path) ->
+            val parsed = TitleParser.clean(path.substringAfterLast("/"), false)
+            val season = parsed.season ?: seasonFromPath(path) ?: 1
+            Trace.d("load", "public path=$path season=$season episode=${parsed.episode}")
+            newEpisode(nodeUrl(token, node), { name = parsed.label; posterUrl = cloudThumbnail(node) ?: poster; runTime = cloudDurationSeconds(node); this.season = season; this.episode = parsed.episode ?: 1 }, false)
+        }
         return newTvSeriesLoadResponse(work.title, url, TvType.TvSeries, episodes) {
             posterUrl = poster; year = work.year
             this.plot = plot ?: ordered.firstOrNull()?.let { nodePlot(it.first) }
@@ -869,14 +893,19 @@ class TeleboxProvider : MainAPI() {
     }
 
     private suspend fun collectWorkVideos(pid: String, seasonContext: Int?, depth: Int = 0): List<Pair<JsonNode, Int>> {
-        if (depth > 3) return emptyList()
+        if (depth > 4) return emptyList()
         val nodes = accountList(pid)
         val out = mutableListOf<Pair<JsonNode, Int>>()
         nodes.filter { isVideoFile(it) }.forEach { out += it to (seasonContext ?: 1) }
         // Season/Part folders are structural, not category containers; recurse into them.
         nodes.filter { isDirectory(it) && (!isCategoryContainer(it) || isStructuralFolder(it)) }.forEach { folder ->
-            val childSeason = TitleParser.parseSeason(displayName(folder)) ?: TitleParser.parsePart(displayName(folder)) ?: seasonContext ?: 1
+            val name = displayName(folder)
+            val structural = isStructuralFolder(folder)
+            val category = !structural && isCategoryContainer(folder)
+            Trace.d("descend", "pid=${folder.path("id").asText()} name=$name structural=$structural category=$category descended=${!category}")
+            val childSeason = TitleParser.parseSeason(name) ?: TitleParser.parsePart(name) ?: seasonContext ?: 1
             out += collectWorkVideos(folder.path("id").asText(), childSeason, depth + 1)
+            Trace.d("descend", "name=$name videosFound=${out.size}")
         }
         return out
     }

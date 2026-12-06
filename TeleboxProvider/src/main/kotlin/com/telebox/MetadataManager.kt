@@ -24,6 +24,7 @@ object MetadataManager {
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(3, TimeUnit.SECONDS)
         .callTimeout(5, TimeUnit.SECONDS)
+        .addInterceptor(NetLog())
         .build()
 
     suspend fun poster(title: String, year: Int?, series: Boolean, tmdbKey: String): String? =
@@ -41,6 +42,10 @@ object MetadataManager {
     suspend fun resolve(title: String, year: Int?, series: Boolean, tmdbKey: String): Resolved {
         val parsed = TitleParser.clean(title, isFolder = true)
         val effectiveYear = year ?: parsed.year
+        val canonical = canonical(parsed.title, effectiveYear, series)
+        val queryTitle = canonical.first
+        val queryYear = canonical.second
+        Trace.d("resolve", "title=$title canonical=$queryTitle year=$queryYear series=$series")
         var poster: String? = null
         var plotEn: String? = null
         var plotAr: String? = null
@@ -58,48 +63,48 @@ object MetadataManager {
             return result ?: emptyList()
         }
 
-        if (series) use("tvmaze", tvMaze(parsed.title, effectiveYear)).firstOrNull()?.let {
+        if (series) use("tvmaze", tvMaze(queryTitle, queryYear)).firstOrNull()?.let {
             poster = it.first
             plotEn = it.second
         }
-        if (poster == null) use("imdb", imdb(parsed.title, effectiveYear, series)).firstOrNull()?.let {
+        if (poster == null) use("imdb", imdb(queryTitle, queryYear, series)).firstOrNull()?.let {
             poster = it
         }
-        if (poster == null || plotEn == null) use("wikisearch", wikiSearch(parsed.title, effectiveYear)).firstOrNull()?.let {
+        if (poster == null || plotEn == null) use("wikisearch", wikiSearch(queryTitle, queryYear, series)).firstOrNull()?.let {
             if (poster == null) poster = it.first
             if (plotEn == null) plotEn = it.second
         }
-        if (poster == null || plotEn == null) use("wiki", wiki(parsed.title, "en", false)).firstOrNull()?.let {
+        if (poster == null || plotEn == null) use("wiki", wiki(queryTitle, "en", false)).firstOrNull()?.let {
             if (poster == null) poster = it.first
             if (plotEn == null) plotEn = it.second
         }
         // Home folders do not always carry a reliable category. Try the TV catalogue
         // as a fallback instead of forcing every unknown folder through movie matching.
         if (!series && (poster == null || plotEn == null)) {
-            use("tvmaze-fallback", tvMaze(parsed.title, effectiveYear)).firstOrNull()?.let {
+            use("tvmaze-fallback", tvMaze(queryTitle, queryYear)).firstOrNull()?.let {
                 if (poster == null) poster = it.first
                 if (plotEn == null) plotEn = it.second
             }
         }
-        if (tmdbKey.isNotBlank() && (poster == null || plotEn == null)) use("tmdb", tmdb(parsed.title, effectiveYear, series, tmdbKey, "en")).firstOrNull()?.let {
+        if (tmdbKey.isNotBlank() && (poster == null || plotEn == null)) use("tmdb", tmdb(queryTitle, queryYear, series, tmdbKey, "en")).firstOrNull()?.let {
             if (poster == null) poster = it.first
             if (plotEn == null) plotEn = it.second
         }
         if (tmdbKey.isNotBlank() && poster == null) {
-            use("tmdb-opposite", tmdb(parsed.title, effectiveYear, !series, tmdbKey, "en")).firstOrNull()?.let {
+            use("tmdb-opposite", tmdb(queryTitle, queryYear, !series, tmdbKey, "en")).firstOrNull()?.let {
                 poster = it.first
                 if (plotEn == null) plotEn = it.second
             }
         }
 
         // Arabic description is deliberately independent of plotEn.
-        if (tmdbKey.isNotBlank()) use("tmdb-ar", tmdb(parsed.title, effectiveYear, series, tmdbKey, "ar")).firstOrNull()?.let {
+        if (tmdbKey.isNotBlank()) use("tmdb-ar", tmdb(queryTitle, queryYear, series, tmdbKey, "ar")).firstOrNull()?.let {
             if (it.second != null) plotAr = it.second
         }
-        if (plotAr == null) use("wiki-ar-link", wikiArViaLanglinks(parsed.title)).firstOrNull()?.let {
+        if (plotAr == null) use("wiki-ar-link", wikiArViaLanglinks(queryTitle, queryYear, series)).firstOrNull()?.let {
             if (it.second != null) plotAr = it.second
         }
-        if (plotAr == null) use("wiki-ar-search", wikiArSearch(parsed.title)).firstOrNull()?.let {
+        if (plotAr == null) use("wiki-ar-search", wikiArSearch(queryTitle, queryYear, series)).firstOrNull()?.let {
             if (it.second != null) plotAr = it.second
         }
         if (plotAr == null && plotEn != null) plotAr = machineTranslate(plotEn)
@@ -113,6 +118,21 @@ object MetadataManager {
             errors > 0 && responded == 0,
             responded > 0 && poster == null && plot == null
         )
+    }
+
+    private fun canonical(title: String, year: Int?, series: Boolean): Pair<String, Int?> {
+        if (!PosterStore.allow("imdb-canonical")) return title to year
+        val first = title.firstOrNull()?.lowercaseChar() ?: return title to year
+        val root = get("https://v2.sg.media-imdb.com/suggestion/$first/${enc(title)}.json")
+            ?: return title to year
+        val hit = root.path("d").elements().asSequence().firstOrNull {
+            it.path("qid").asText("") == (if (series) "tvSeries" else "movie") &&
+                accepted(it.path("l").asText(""), title, it.path("y").asInt(0).takeIf { v -> v > 0 }, year)
+        } ?: return title to year
+        val result = hit.path("l").asText("").ifBlank { title } to
+            (hit.path("y").asInt(0).takeIf { it > 0 } ?: year)
+        PosterStore.record("imdb-canonical", true)
+        return result
     }
 
     private fun tvMaze(title: String, year: Int?): List<Pair<String?, String?>>? {
@@ -169,9 +189,10 @@ object MetadataManager {
         return if (poster == null && plot == null) emptyList() else listOf(poster to plot)
     }
 
-    private fun wikiSearch(title: String, year: Int?): List<Pair<String?, String?>>? {
+    private fun wikiSearch(title: String, year: Int?, series: Boolean): List<Pair<String?, String?>>? {
         if (!PosterStore.allow("wikisearch")) return emptyList()
-        val query = if (year != null) "$title $year film" else title
+        val kind = if (series) "TV series" else "film"
+        val query = "$title $kind${year?.let { " $it" }.orEmpty()}"
         val rest = get("https://en.wikipedia.org/w/rest.php/v1/search/title?q=${enc(query)}&limit=3")
         val restKey = rest?.path("pages")?.elements()?.asSequence()
             ?.mapNotNull { it.path("key").asText("").ifBlank { null } }?.firstOrNull()
@@ -182,7 +203,7 @@ object MetadataManager {
         return wiki(key, "en", true) ?: emptyList()
     }
 
-    private fun wikiArViaLanglinks(title: String): List<Pair<String?, String?>>? {
+    private fun wikiArViaLanglinks(title: String, year: Int?, series: Boolean): List<Pair<String?, String?>>? {
         if (!PosterStore.allow("wiki-ar-link")) return emptyList()
         val root = get("https://en.wikipedia.org/w/api.php?action=query&titles=${enc(title)}&prop=langlinks&lllang=ar&format=json&redirects=1") ?: return null
         val arabicTitle = root.path("query").path("pages").elements().asSequence()
@@ -191,12 +212,14 @@ object MetadataManager {
         return wiki(arabicTitle, "ar", true) ?: emptyList()
     }
 
-    private fun wikiArSearch(title: String): List<Pair<String?, String?>>? {
+    private fun wikiArSearch(title: String, year: Int?, series: Boolean): List<Pair<String?, String?>>? {
         if (!PosterStore.allow("wiki-ar-search")) return emptyList()
-        val rest = get("https://ar.wikipedia.org/w/rest.php/v1/search/title?q=${enc(title)}&limit=3")
+        val kind = if (series) "مسلسل" else "فيلم"
+        val query = "$title $kind${year?.let { " $it" }.orEmpty()}"
+        val rest = get("https://ar.wikipedia.org/w/rest.php/v1/search/title?q=${enc(query)}&limit=3")
         val restKey = rest?.path("pages")?.elements()?.asSequence()
             ?.mapNotNull { it.path("key").asText("").ifBlank { null } }?.firstOrNull()
-        val api = if (restKey == null) get("https://ar.wikipedia.org/w/api.php?action=query&list=search&srsearch=${enc(title)}&srlimit=3&format=json") else null
+        val api = if (restKey == null) get("https://ar.wikipedia.org/w/api.php?action=query&list=search&srsearch=${enc(query)}&srlimit=3&format=json") else null
         val key = restKey ?: api?.path("query")?.path("search")?.elements()?.asSequence()
             ?.mapNotNull { it.path("title").asText("").ifBlank { null } }?.firstOrNull()
             ?: return emptyList()
