@@ -1,0 +1,8 @@
+{
+  "name": "Telebox / Linkbox v7.23",
+  "description": "Telebox / Linkbox CloudStream extension with private accounts, public folders, nested folders, CDN playback, metadata, posters, Arabic descriptions, and season grouping.",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/0681654233fccfc4a8558f7322786c7cfba986e3/plugins-v7.23.json"
+  ]
+}
