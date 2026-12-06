@@ -16,7 +16,8 @@ object MetadataManager {
         val plot: String?,
         val lang: String?,
         val hadError: Boolean,
-        val noMatch: Boolean
+        val noMatch: Boolean,
+        val posterCandidates: List<String> = poster?.let { listOf(it) } ?: emptyList()
     )
 
     private val mapper = jacksonObjectMapper()
@@ -42,10 +43,15 @@ object MetadataManager {
     suspend fun resolve(title: String, year: Int?, series: Boolean, tmdbKey: String): Resolved {
         val parsed = TitleParser.clean(title, isFolder = true)
         val effectiveYear = year ?: parsed.year
-        val canonical = canonical(parsed.title, effectiveYear, series)
+        val (latin, arabic) = splitBilingual(parsed.title)
+        val latinTitle = latin ?: parsed.title
+        val arabicTitle = arabic ?: latinTitle
+        val canonical = canonical(latinTitle, effectiveYear, series)
         val queryTitle = canonical.first
         val queryYear = canonical.second
-        Trace.d("resolve", "title=$title canonical=$queryTitle year=$queryYear series=$series")
+        val sources = mutableListOf<String>()
+        val candidates = mutableListOf<String>()
+        Trace.d("resolve", "title=$title latin=$latinTitle arabic=$arabicTitle canonical=$queryTitle year=$queryYear series=$series")
         var poster: String? = null
         var plotEn: String? = null
         var plotAr: String? = null
@@ -56,25 +62,31 @@ object MetadataManager {
             if (result == null) {
                 errors++
                 PosterStore.record(source, false)
+                sources += "$source:error"
             } else {
                 responded++
                 PosterStore.record(source, true)
+                sources += "$source:${if (result.isEmpty()) "empty" else "ok"}"
             }
             return result ?: emptyList()
         }
 
         if (series) use("tvmaze", tvMaze(queryTitle, queryYear)).firstOrNull()?.let {
+            it.first?.let { value -> candidates += value }
             poster = it.first
             plotEn = it.second
         }
         if (poster == null) use("imdb", imdb(queryTitle, queryYear, series)).firstOrNull()?.let {
+            candidates += it
             poster = it
         }
         if (poster == null || plotEn == null) use("wikisearch", wikiSearch(queryTitle, queryYear, series)).firstOrNull()?.let {
+            it.first?.let { value -> candidates += value }
             if (poster == null) poster = it.first
             if (plotEn == null) plotEn = it.second
         }
         if (poster == null || plotEn == null) use("wiki", wiki(queryTitle, "en", false)).firstOrNull()?.let {
+            it.first?.let { value -> candidates += value }
             if (poster == null) poster = it.first
             if (plotEn == null) plotEn = it.second
         }
@@ -82,42 +94,58 @@ object MetadataManager {
         // as a fallback instead of forcing every unknown folder through movie matching.
         if (!series && (poster == null || plotEn == null)) {
             use("tvmaze-fallback", tvMaze(queryTitle, queryYear)).firstOrNull()?.let {
+                it.first?.let { value -> candidates += value }
                 if (poster == null) poster = it.first
                 if (plotEn == null) plotEn = it.second
             }
         }
         if (tmdbKey.isNotBlank() && (poster == null || plotEn == null)) use("tmdb", tmdb(queryTitle, queryYear, series, tmdbKey, "en")).firstOrNull()?.let {
+            it.first?.let { value -> candidates += value }
             if (poster == null) poster = it.first
             if (plotEn == null) plotEn = it.second
         }
         if (tmdbKey.isNotBlank() && poster == null) {
             use("tmdb-opposite", tmdb(queryTitle, queryYear, !series, tmdbKey, "en")).firstOrNull()?.let {
+                it.first?.let { value -> candidates += value }
                 poster = it.first
                 if (plotEn == null) plotEn = it.second
             }
         }
 
         // Arabic description is deliberately independent of plotEn.
-        if (tmdbKey.isNotBlank()) use("tmdb-ar", tmdb(queryTitle, queryYear, series, tmdbKey, "ar")).firstOrNull()?.let {
+        if (tmdbKey.isNotBlank()) use("tmdb-ar", tmdb(arabicTitle, queryYear, series, tmdbKey, "ar")).firstOrNull()?.let {
+            it.first?.let { value -> candidates += value }
             if (it.second != null) plotAr = it.second
         }
         if (plotAr == null) use("wiki-ar-link", wikiArViaLanglinks(queryTitle, queryYear, series)).firstOrNull()?.let {
+            it.first?.let { value -> candidates += value }
             if (it.second != null) plotAr = it.second
         }
-        if (plotAr == null) use("wiki-ar-search", wikiArSearch(queryTitle, queryYear, series)).firstOrNull()?.let {
+        if (plotAr == null) use("wiki-ar-search", wikiArSearch(arabicTitle, queryYear, series)).firstOrNull()?.let {
+            it.first?.let { value -> candidates += value }
             if (it.second != null) plotAr = it.second
         }
         if (plotAr == null && plotEn != null) plotAr = machineTranslate(plotEn)
 
         val plot = plotAr ?: plotEn
         val lang = if (plotAr != null) "ar" else if (plotEn != null) "en" else null
+        val selectedPoster = poster
+        Trace.decision(title, emptyList(), parsed.title, queryTitle, sources, candidates, PosterHosts.host(selectedPoster), lang)
         return Resolved(
-            poster,
+            selectedPoster,
             plot,
             lang,
             errors > 0 && responded == 0,
-            responded > 0 && poster == null && plot == null
+            responded > 0 && selectedPoster == null && plot == null,
+            candidates.distinct()
         )
+    }
+
+    private fun splitBilingual(name: String): Pair<String?, String?> {
+        val parts = name.split(Regex("\\s[-–—]\\s")).map { it.trim() }.filter { it.isNotBlank() }
+        val ar = parts.firstOrNull { Regex("[\\u0600-\\u06FF]").containsMatchIn(it) }
+        val lat = parts.firstOrNull { !Regex("[\\u0600-\\u06FF]").containsMatchIn(it) }
+        return lat to ar
     }
 
     private fun canonical(title: String, year: Int?, series: Boolean): Pair<String, Int?> {

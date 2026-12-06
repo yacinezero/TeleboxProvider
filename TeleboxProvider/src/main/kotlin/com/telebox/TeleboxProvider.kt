@@ -826,7 +826,8 @@ class TeleboxProvider : MainAPI() {
             val openedName = uri.getQueryParameter("name").orEmpty()
             val chain = uri.getQueryParameter("chain").orEmpty().split(" / ").filter { it.isNotBlank() }
             val seasonContext = TitleParser.parseSeason(openedName) ?: TitleParser.parsePart(openedName)
-            val workName = (chain + openedName).lastOrNull { TitleParser.parseSeason(it) == null && TitleParser.parsePart(it) == null && !Regex("^\\d{1,2}$").matches(it.trim()) } ?: openedName.ifBlank { "Telebox" }
+            val children = accountList(accountPid)
+            val workName = resolveWorkTitle(openedName, chain, children)
             val work = TitleParser.clean(workName, true)
             val videos = collectWorkVideos(accountPid, seasonContext)
             if (videos.isEmpty()) throw ErrorLoadingException("لا توجد ملفات فيديو داخل هذا المجلد")
@@ -834,7 +835,11 @@ class TeleboxProvider : MainAPI() {
                 val parsed = TitleParser.clean(displayName(node), false)
                 "${parsed.title.lowercase()}|${parsed.season ?: season}|${parsed.episode ?: -1}"
             }
-            val isSeries = groups.size > 1
+            val combos = videos.map { (node, season) ->
+                val parsed = TitleParser.clean(displayName(node), false)
+                Triple(parsed.season ?: season, parsed.episode, parsed.quality)
+            }.distinct()
+            val isSeries = combos.size > 1 && combos.any { it.second != null }
             val seasonsFound = videos.map { (node, season) ->
                 TitleParser.clean(displayName(node), false).season ?: season
             }.toSet().sorted()
@@ -877,7 +882,7 @@ class TeleboxProvider : MainAPI() {
             val hero = poster ?: cloudThumbnail(node)
             return newMovieLoadResponse(parsed.title, url, TvType.Movie, nodeUrl(token, node)) { posterUrl = hero; year = parsed.year; this.plot = plot }
         }
-        val workTitle = workTitleFromPath(ordered.firstOrNull()?.second.orEmpty()); val work = TitleParser.clean(workTitle, true)
+        val workTitle = resolvePublicWorkTitle(ordered); val work = TitleParser.clean(workTitle, true)
         val poster = if (postersEnabled) MetadataManager.poster(work.title, work.year, true, tmdbKey) else null
         val plot = withTimeoutOrNull(6000L) { MetadataManager.plot(work.title, work.year, true, tmdbKey) }
         val episodes = ordered.map { (node, path) ->
@@ -974,6 +979,34 @@ class TeleboxProvider : MainAPI() {
     private fun workTitleFromPath(path: String): String {
         val first = path.split(" / ").firstOrNull().orEmpty()
         return TitleParser.clean(first).title.ifBlank { "Telebox" }
+    }
+
+    private fun usableTitle(value: String): Boolean {
+        val parsed = TitleParser.clean(value, isFolder = true)
+        return parsed.title.isNotBlank() && parsed.quality == null && !Regex("^\\d{1,4}$").matches(parsed.title.trim())
+    }
+
+    private fun resolveWorkTitle(openedName: String, chain: List<String>, children: List<JsonNode>): String {
+        (chain.asReversed() + openedName).firstOrNull(::usableTitle)?.let {
+            return TitleParser.clean(it, isFolder = true).title
+        }
+        val bases = children.filter(::isVideoFile)
+            .map { TitleParser.clean(displayName(it), false).title }
+            .filter { it.isNotBlank() }
+        bases.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+            ?.takeIf(::usableTitle)?.let { return it }
+        return openedName
+    }
+
+    private fun resolvePublicWorkTitle(ordered: List<Pair<JsonNode, String>>): String {
+        val firstPath = ordered.firstOrNull()?.second.orEmpty().split(Regex("\\s*/\\s*|\\s+\\|\\s+")).filter { it.isNotBlank() }
+        firstPath.dropLast(1).asReversed().firstOrNull(::usableTitle)?.let {
+            return TitleParser.clean(it, isFolder = true).title
+        }
+        val bases = ordered.map { TitleParser.clean(it.second.substringAfterLast("/"), false).title }
+            .filter { it.isNotBlank() }
+        return bases.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+            ?.takeIf(::usableTitle) ?: "Telebox"
     }
 
     override suspend fun loadLinks(

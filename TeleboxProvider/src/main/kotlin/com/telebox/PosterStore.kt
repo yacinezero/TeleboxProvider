@@ -11,7 +11,8 @@ object PosterStore {
         val poster: String?,
         val plot: String?,
         val lang: String?,
-        val posterExp: Long = exp
+        val posterExp: Long = exp,
+        val posterCandidates: List<String> = poster?.let { listOf(it) } ?: emptyList()
     )
     private val mapper = jacksonObjectMapper()
     private val mem = ConcurrentHashMap<String, Rec>()
@@ -29,7 +30,10 @@ object PosterStore {
                     v.path("p").asText("").ifBlank { null },
                     v.path("s").asText("").ifBlank { null },
                     v.path("l").asText("").ifBlank { null },
-                    v.path("pe").asLong(v.path("exp").asLong())
+                    v.path("pe").asLong(v.path("exp").asLong()),
+                    v.path("pc").map { it.asText("") }.filter { it.isNotBlank() }.ifEmpty {
+                        v.path("p").asText("").ifBlank { null }?.let { listOf(it) } ?: emptyList()
+                    }
                 )
             }
         }
@@ -56,6 +60,7 @@ object PosterStore {
         mem.forEach { (k, v) ->
             root.putObject(k).put("exp", v.exp).put("p", v.poster ?: "")
                 .put("s", v.plot ?: "").put("l", v.lang ?: "").put("pe", v.posterExp)
+                .set<com.fasterxml.jackson.databind.JsonNode>("pc", mapper.valueToTree(v.posterCandidates))
         }
         disk?.parentFile?.mkdirs()
         disk?.writeText(mapper.writeValueAsString(root))
