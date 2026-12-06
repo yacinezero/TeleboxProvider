@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.22/TeleboxProvider-v7.22.cs3",
+    "status": 1,
+    "version": 57,
+    "name": "Telebox / Linkbox (v7.22)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.22: improves poster loading, canonical metadata matching, Arabic descriptions, and season detection while preserving the existing CDN link path.",
+    "fileSize": 111152,
+    "sha256": "cbe8c7ddf9a0bcda6b9c2bee9ac35b1fd01c903802821a906e0a8f2a6a4ba32c",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
