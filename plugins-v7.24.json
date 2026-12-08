@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.24/TeleboxProvider-v7.24.cs3",
+    "status": 1,
+    "version": 59,
+    "name": "Telebox / Linkbox (v7.24)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.24: builds private-account home rows from root containers while preserving public folders, season grouping, Arabic metadata, and CDN playback.",
+    "fileSize": 119162,
+    "sha256": "588ac18d851fc8f88a9977d93ac21fc59fb723d5191e9944a6825c62d5d80afa",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
