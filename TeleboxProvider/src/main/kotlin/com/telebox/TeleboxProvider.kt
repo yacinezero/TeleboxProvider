@@ -7,7 +7,6 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.HomePageList
 import com.lagradost.cloudstream3.HomePageResponse
-import com.lagradost.cloudstream3.MainPageData
 import com.lagradost.cloudstream3.LoadResponse
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.MainPageRequest
@@ -58,14 +57,12 @@ class TeleboxProvider : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries, TvType.Others)
     override val hasMainPage = true
     override val hasQuickSearch = true
-    private var dynamicRows: List<MainPageData>? = null
-    override val mainPage: List<MainPageData>
-        get() = dynamicRows ?: listOf(
-            mainPage("telebox:category:all", "Linkbox files", true),
-            mainPage("telebox:category:movies", "أفلام", true),
-            mainPage("telebox:category:series", "مسلسلات أجنبية", true),
-            mainPage("telebox:category:anime", "أنمي", true)
-        )
+    override val mainPage = listOf(
+        mainPage("telebox:category:all", "Linkbox files", true),
+        mainPage("telebox:category:movies", "أفلام", true),
+        mainPage("telebox:category:series", "مسلسلات أجنبية", true),
+        mainPage("telebox:category:anime", "أنمي", true)
+    )
 
     private val mapper = jacksonObjectMapper()
     private val http = OkHttpClient.Builder()
@@ -112,10 +109,6 @@ class TeleboxProvider : MainAPI() {
     private val tmdbKey: String
         get() = appContext?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)
             ?.getString(TeleboxPlugin.KEY_TMDB_KEY, "").orEmpty().trim()
-
-    private fun rootPid(): String = appContext
-        ?.getSharedPreferences(TeleboxPlugin.PREFS_NAME, Context.MODE_PRIVATE)
-        ?.getString(TeleboxPlugin.KEY_FOLDER_ID, "0").orEmpty()
 
     private suspend fun posterFor(node: JsonNode, isSeries: Boolean = true): String? {
         if (!postersEnabled) return null
@@ -757,35 +750,11 @@ class TeleboxProvider : MainAPI() {
         }
     }
 
-    suspend fun warmRoot() {
-        if (!hasPrivateLogin || savedShareUrl.isNotBlank()) return
-        val roots = accountList(rootPid()).filter { isDirectory(it) && !isStructuralFolder(it) }
-        if (roots.isEmpty()) return
-        dynamicRows = listOf(mainPage("telebox:category:all", "Linkbox files", true)) +
-            roots.map { mainPage("telebox:root:${it.path("id").asText()}", displayName(it), true) }
-        PosterWorker.warm(
-            roots.take(24).map { node ->
-                cleanName(node) to TitleParser.clean(cleanName(node), true).year
-            }, false, tmdbKey
-        )
-    }
-
     fun startWarmup() {
-        posterWarmupScope.launch {
-            runCatching { warmRoot() }
-            runCatching { warmPosters() }
-        }
+        posterWarmupScope.launch { runCatching { warmPosters() } }
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        if (request.data.startsWith("telebox:root:")) {
-            if (!hasPrivateLogin || savedShareUrl.isNotBlank()) return newHomePageResponse(emptyList(), false)
-            val rowId = request.data.substringAfter("telebox:root:")
-            val rootNode = accountList(rootPid()).firstOrNull { it.path("id").asText() == rowId }
-            val nodes = if (rootNode == null) emptyList() else collectHomeNodes(rowId, "all", 0, true, null, displayName(rootNode))
-            val items = homeCards(nodes, null, "all", page)
-            return newHomePageResponse(listOf(HomePageList(request.name, items)), false)
-        }
         val category = request.data.substringAfter("telebox:category:", "all")
             .let { if (it == "foreign-series") "series" else it }
         val link = savedShareUrl
