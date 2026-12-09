@@ -1,0 +1,8 @@
+{
+  "name": "Telebox / Linkbox v7.25 rollback",
+  "description": "Rollback to the stable v7.23 behavior with private accounts, public folders, nested folders, metadata, posters, Arabic descriptions, and verified CDN playback.",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/yacinezero/TeleboxProvider/7e5954abbd614386e5bdf908fcf993e1ae04d84a/plugins-v7.25.json"
+  ]
+}
