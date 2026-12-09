@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://github.com/yacinezero/TeleboxProvider/releases/download/v7.25/TeleboxProvider-v7.25.cs3",
+    "status": 1,
+    "version": 60,
+    "name": "Telebox / Linkbox (v7.25 rollback)",
+    "internalName": "TeleboxProvider",
+    "authors": ["yacinezero"],
+    "description": "v7.25 rollback: restores the v7.23 behavior while keeping the verified CDN playback path and earlier releases available.",
+    "fileSize": 117830,
+    "sha256": "f75ec6ecc09c6c31f4acd5a7bc46ebc1afe4b33cf3d53f02fbc7652421139f33",
+    "repositoryUrl": "https://github.com/yacinezero/TeleboxProvider/tree/feature/v7.4-improvements",
+    "language": "all",
+    "tvTypes": ["Movie", "TvSeries", "Others"],
+    "iconUrl": "https://www.linkbox.to/favicon.ico",
+    "apiVersion": 1
+  }
+]
